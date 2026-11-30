@@ -1,0 +1,40 @@
+{
+  "name": "changeproof",
+  "version": "1.0.0",
+  "description": "The same user journey before and after a release, lined up step by step, with runner facts kept apart from the AI explanation. Synthetic demo, fixture mode by default.",
+  "scripts": {
+    "dev": "node scripts/ensure-dev-vars.mjs && npm run migrate:local && (vite build --watch & wrangler dev --port 8789 --inspector-port 9239)",
+    "build": "vite build",
+    "preview": "node scripts/ensure-dev-vars.mjs && npm run build && npm run migrate:local && wrangler dev --port 8789 --inspector-port 9239",
+    "migrate:local": "wrangler d1 migrations apply changeproof --local",
+    "seed": "node scripts/seed.mjs",
+    "fixture-app": "node fixture-app/serve.mjs",
+    "runner": "node runner/run.ts",
+    "evidence:runner": "node runner/run.ts --evidence-set",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "hono": "^4.13.23",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "@playwright/test": "1.65",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.169.1"
+  }
+}
