@@ -1,4 +1,4 @@
--- copied from bidpilot@c0e41b5 (only the cap and its comment changed)
+-- copied from bidpilot@e96690c (only the cap and its comment changed)
 -- Spend ledger. All amounts are integer nano-USD (1 USD = 1e9).
 CREATE TABLE budget (
   id INTEGER PRIMARY KEY CHECK (id = 1),
