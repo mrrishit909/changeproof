@@ -281,7 +281,7 @@ export function Workspace({ url }: { url: URL }) {
             <span className="vh">Step {pad(s.n)}, {s.name}. Before {STATUS[a].word}, after {STATUS[b].word}.</span>
             <span className="cn" aria-hidden="true">{pad(s.n)} {s.short}</span>
             <span className="th"><Shot run={pair.a} step={x} side="A" thumb /><Shot run={pair.b} step={y} side="B" thumb /></span>
-            <span className="cr" aria-hidden="true"><span className={a}>A {STATUS[a].glyph}</span><span className={b}>B {STATUS[b].glyph}{b === "pass" ? "" : ` ${STATUS[b].word}`}</span></span>
+            <span className="cr" aria-hidden="true"><span className={a}>A {STATUS[a].glyph}</span><span className={b}>B {STATUS[b].glyph}{b === "pass" ? "" : ` ${STATUS[b].word.replace(" pass", "")}`}</span></span>
           </button>;
         })}
         <i className="ph" ref={ph} aria-hidden="true" />
