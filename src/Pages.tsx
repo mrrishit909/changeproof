@@ -150,6 +150,61 @@ export function Activity() {
   </>}</Page>;
 }
 
+/* ---------- pricing: a hypothesis, and a real pilot-interest form ---------- */
+export function Pricing() {
+  const { say } = useApp();
+  const [f, setF] = useState({ email: "", plan: "team", note: "", consent: false });
+  const [st, setSt] = useState<{ kind: "idle" | "busy" | "done" | "bad"; text: string }>({ kind: "idle", text: "" });
+  const why = !f.email.trim() ? "Enter an email address." : !f.consent ? "Tick the consent box so your details may be stored." : null;
+  const send = async () => {
+    if (why || st.kind === "busy") { if (why) { setSt({ kind: "bad", text: why }); say(why); } return; }
+    setSt({ kind: "busy", text: "" });
+    try {
+      await api("/api/pilot-interest", "POST", { email: f.email.trim(), plan: f.plan, note: f.note.trim() || undefined, consent: true });
+      const text = "Thank you. Your interest is recorded and kept private. Nothing was bought and nothing will be charged.";
+      setSt({ kind: "done", text }); say(text); setF({ email: "", plan: f.plan, note: "", consent: false });
+    } catch (e) {
+      const text = (e as ApiError).code === "bad_request" ? "That does not look like an email address. Nothing was stored." : `${(e as ApiError).message} Your details are still in the form.`;
+      setSt({ kind: "bad", text }); say(text);
+    }
+  };
+  return <div className="wrap page">
+    <h1 tabIndex={-1}>Pricing</h1>
+    <p className="lede">A price hypothesis, not an offer. ChangeProof is not on sale: nothing can be bought here, no card is asked for, and these numbers have not been tested with buyers.</p>
+    <ul className="plans">
+      <li><p className="eyebrow">Hypothesis · team</p><p className="n">$79 <small>per month, per team</small></p>
+        <p>Private release histories, team review with a named sign-off, and signed imports from your own runner or CI.</p></li>
+      <li><p className="eyebrow">Hypothesis · agency</p><p className="n">$199 <small>per month</small></p>
+        <p>The team plan for several client projects, with client-branded release reports. Branding is planned and not built yet.</p></li>
+    </ul>
+    <section className="band two">
+      <div>
+        <h2>Why flat, and why these numbers</h2>
+        <p>Your own runner produces the frames, so the price is per team and does not grow with snapshot count.</p>
+        <dl className="manifest">
+          <dt>Chromatic</dt><dd>$179 per month for 35,000 snapshots (public pricing page, read 2026-11-29)</dd>
+          <dt>Argos</dt><dd>$100 per month for 35,000 screenshots, then $0.004 each (public pricing page, read 2026-11-29)</dd>
+          <dt>biggest risk</dt><dd>Playwright's free trace viewer and HTML report already cover most of the mechanics</dd>
+          <dt>status</dt><dd>untested: no customer has paid, and there is no checkout</dd>
+        </dl>
+      </div>
+      <form className="pilot" noValidate onSubmit={(e) => { e.preventDefault(); void send(); }}>
+        <h2>Tell us you would try a pilot</h2>
+        <label htmlFor="pi-email">Work email</label>
+        <input id="pi-email" type="text" inputMode="email" autoComplete="email" maxLength={190} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+        <label htmlFor="pi-plan">Which plan fits</label>
+        <select id="pi-plan" value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}><option value="team">Team, $79 per month</option><option value="agency">Agency, $199 per month</option></select>
+        <label htmlFor="pi-note">What would you check before each release? <span>(optional)</span></label>
+        <input id="pi-note" type="text" maxLength={500} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+        <label className="chk"><input type="checkbox" checked={f.consent} onChange={(e) => setF({ ...f, consent: e.target.checked })} /> I agree that ChangeProof may store this email address and note in order to contact me about a pilot.</label>
+        <button className="btn solid" aria-disabled={!!why || st.kind === "busy"}>{st.kind === "busy" ? "Sending" : "Register pilot interest"}</button>
+        {st.text ? <p className={st.kind === "done" ? "okmsg" : "jerr"} role={st.kind === "bad" ? "alert" : "status"} id="pi-msg">{st.text}</p> : why && <p className="why">{why}</p>}
+        <p className="note">Stored privately on the server. No page or API of this site can read the list back, and it is used for nothing else.</p>
+      </form>
+    </section>
+  </div>;
+}
+
 export function NotFound() {
   return <div className="wrap page"><h1 tabIndex={-1}>Page not found</h1><p className="lede">Nothing lives at this address.</p><p><Link className="btn" to="/">Back to the overview</Link></p></div>;
 }

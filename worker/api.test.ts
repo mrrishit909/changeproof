@@ -434,6 +434,23 @@ describe("shareable sanitized report", () => {
   });
 });
 
+describe("pilot interest", () => {
+  it("stores a consenting request privately and offers no route that reads it back", async () => {
+    const w = world(), s = await w.start("owner");
+    const ok = await w.call("POST", "/api/pilot-interest", undefined, { email: "lead@agency.example", plan: "agency", note: "12 client sites", consent: true });
+    expect([ok.status, ok.json]).toEqual([201, { stored: true }]);
+    expect(w.raw.prepare("SELECT email, plan, note, consent FROM pilot_interest").all()).toEqual([{ email: "lead@agency.example", plan: "agency", note: "12 client sites", consent: 1 }]);
+    for (const bad of [{ email: "lead@agency.example", plan: "team" }, { email: "lead@agency.example", plan: "team", consent: false }, { email: "not-an-email", plan: "team", consent: true }, { email: "a@b.example", plan: "free", consent: true }])
+      expect((await w.call("POST", "/api/pilot-interest", undefined, bad)).status).toBe(400);
+    expect(w.count("SELECT COUNT(*) AS n FROM pilot_interest")).toBe(1);
+    expect(() => w.raw.exec("INSERT INTO pilot_interest (at, email, plan, consent) VALUES ('x','y@z.example','team',0)")).toThrow();
+    // Not readable with or without a session, by any method, and it appears in no other response.
+    for (const cookie of [undefined, s.cookie]) for (const m of ["GET", "DELETE", "PUT"]) expect([401, 404]).toContain((await w.call(m, "/api/pilot-interest", cookie)).status);
+    for (const path of ["/api/activity", "/api/session", "/api/releases", "/api/reports"]) expect((await w.call("GET", path, s.cookie)).text).not.toContain("agency.example");
+    expect((await w.call("POST", "/api/pilot-interest", undefined, { email: "x@y.example", plan: "team", consent: true }, { Origin: "https://evil.example" })).status).toBe(403);
+  });
+});
+
 describe("request handling", () => {
   it("validates bodies, caps their size, refuses cross-site writes and unknown endpoints, and serves a real 404", async () => {
     const w = world(), s = await w.start();
