@@ -5,7 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { ImportRefused, MAX_IMPORT_BODY, base64Bytes, hmacHex, importBundle } from "./bundle";
-import { DEMO_FIXED_BUILD, FIXTURE_ORIGIN, RECORDED_LABEL, allowedOrigins, comparePairs, compareView, getJob, getReleaseRow, journeysView, listReleases, loadRuns, runJob, seedDemo, triageList, triageRows, wipeWorkspace, type ExplainResult, type Job, type Sql } from "./domain";
+import { DEMO_FIXED_BUILD, FIXTURE_ORIGIN, RECORDED_LABEL, allowedOrigins, comparePairs, compareView, explanationsForRun, getJob, getReleaseRow, journeysView, listReleases, loadRuns, runJob, seedDemo, triageList, triageRows, wipeWorkspace, type ExplainResult, type Job, type Sql } from "./domain";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
 import { buildReport, reportHtml, zip, type Report } from "./report";
 import { runVerdict, stepStatus, tally } from "../shared/verdict.ts";
@@ -220,7 +220,7 @@ app.get("/api/runs/:id", async (c) => {
   const s = c.var.s, id = c.req.param("id");
   const run = RunId.safeParse(id).success ? (await loadRuns(s.db, s.ws)).find((r) => r.run_id === id) : undefined;
   if (!run) return fail(c, 404, "not_found", "No such run in this workspace.");
-  return c.json({ run, triage: await triageRows(s.db, s.ws, id) });
+  return c.json({ run, triage: await triageRows(s.db, s.ws, id), explanations: await explanationsForRun(s.db, s.ws, id) });
 });
 
 app.get("/api/triage", async (c) => c.json({ items: await triageList(c.var.s.db, c.var.s.ws) }));

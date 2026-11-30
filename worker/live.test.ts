@@ -14,7 +14,7 @@ vi.mock("@anthropic-ai/sdk", () => {
     constructor(public opts: unknown) {}
     messages = {
       countTokens: async (req: unknown) => { sdk.counted.push(req); return { input_tokens: 4200 }; },
-      parse: async (req: unknown) => { sdk.requests.push(req); return sdk.reply; },
+      parse: async (req: unknown) => { sdk.requests.push(req); await new Promise((r) => setTimeout(r, 30)); return sdk.reply; },
     };
   }
   return { default: Anthropic };
@@ -91,13 +91,20 @@ describe("live explanation request (mocked client)", () => {
     expect(JSON.stringify(req)).not.toContain("test-key-never-sent");
 
     const result = JSON.parse(job(w).result!);
-    expect(result).toMatchObject({ recorded: false, model: "claude-haiku-5-5", prompt_version: "explain-v2", sent: { image_frame_ids: ["2291-P-07", "2304-P-07"] } });
+    expect(result).toMatchObject({ recorded: false, model: "claude-haiku-5-5", prompt_version: "explain-v3", sent: { image_frame_ids: ["2291-P-07", "2304-P-07"] } });
     expect(w.raw.prepare("SELECT status, input_tokens, output_tokens, settled_nano, request_id FROM ledger").all()).toEqual([{ status: "settled", input_tokens: 4200, output_tokens: 600, settled_nano: 4200 * 100 + 600 * 500, request_id: "req_mock" }]);
+    // The request's duration is recorded on the ledger row and carried into the result.
+    const lat = (w.raw.prepare("SELECT latency_ms FROM ledger").get() as { latency_ms: number }).latency_ms;
+    expect(lat).toBeGreaterThanOrEqual(25);
+    expect(lat).toBeLessThan(2000);
+    expect(result.latency_ms).toBe(lat);
+    expect((w.raw.prepare("SELECT l.latency_ms FROM jobs j JOIN ledger l ON l.run_id = j.workspace_id || ':' || j.id").get() as { latency_ms: number }).latency_ms).toBe(lat);
     expect(w.raw.prepare("SELECT reserved_nano, settled_nano FROM budget").get()).toEqual({ reserved_nano: 0, settled_nano: 720_000 });
   });
 
   it("a model answer that cites a missing ID, is cut off, or is refused never becomes a result", async () => {
     for (const [reply, code] of [
+      [{ parsed_output: { ...answer, suggested_next_check: "Run npx playwright test --headed against https://shop.example" }, stop_reason: "end_turn" }, "malformed"],
       [{ parsed_output: { ...answer, observed_failure: { text: "x", evidence_ids: ["2304-P-99.asr"] } }, stop_reason: "end_turn" }, "unknown_evidence_id"],
       [{ parsed_output: answer, stop_reason: "max_tokens" }, "truncated"],
       [{ parsed_output: null, stop_reason: "refusal" }, "refusal"],

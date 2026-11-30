@@ -92,7 +92,7 @@ export async function listReleases(db: Sql, ws: string) {
 }
 
 export type Who = { ws: string; member: string; role: string; name: string; kind: string };
-export type ExplainResult = { explanation: Explanation; sent: Sent; before_run: string; after_run: string; run_id: string; model: string; prompt_version: string; recorded: boolean };
+export type ExplainResult = { explanation: Explanation; sent: Sent; before_run: string; after_run: string; run_id: string; model: string; prompt_version: string; recorded: boolean; latency_ms: number | null };
 export type Job = { id: string; kind: string; status: string; mode: string; input: string; error: string | null; result: string | null; created_at: string; updated_at: string };
 const JOB_COLS = "id, kind, status, mode, input, error, result, created_at, updated_at";
 export const getJob = (db: Sql, ws: string, id: string) => db.first<Job>(`SELECT ${JOB_COLS} FROM jobs WHERE workspace_id = ? AND id = ?`, ws, id);
@@ -154,7 +154,7 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
       if (notComparable(a, b)) throw new JobFailure("not_comparable");
       const ev = buildEvidence(a, b);
       if (!ev.focus.length) throw new JobFailure("nothing_to_explain");
-      let raw: unknown, runId: string, model: string;
+      let raw: unknown, runId: string, model: string, latency: number | null = null;
       if (job.mode === "recorded") {
         // A recorded answer belongs to one exact pair of committed runs. Any other pair has none.
         const committed = (r: Bundle) => EVIDENCE.some((e) => e.head.run_id === r.run_id && e.head.started_at === r.started_at);
@@ -173,11 +173,11 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
           new Promise<never>((_, no) => { timer = setTimeout(() => no(new JobFailure("timeout")), LIVE_TIMEOUT_MS); }),
         ]).finally(() => clearTimeout(timer));
         if (!r.ok) throw new JobFailure(r.reason);
-        raw = r.data;
+        raw = r.data; latency = r.latencyMs;
       }
       const checked = checkExplanation(raw, ev.validIds);
       if (!checked.ok) throw new JobFailure(checked.code, { rejected_ids: checked.unknown_ids });
-      result = { explanation: checked.data, sent: ev.sent, before_run: a.run_id, after_run: b.run_id, run_id: runId, model, prompt_version: PROMPT_VERSION, recorded: job.mode === "recorded" } satisfies ExplainResult;
+      result = { explanation: checked.data, sent: ev.sent, before_run: a.run_id, after_run: b.run_id, run_id: runId, model, prompt_version: PROMPT_VERSION, recorded: job.mode === "recorded", latency_ms: latency } satisfies ExplainResult;
     }
     // Cancelled while the work was in flight: the result is not stored.
     await db.run("UPDATE jobs SET status = 'reviewable', result = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'running'", JSON.stringify(result), now(), ws, id);
@@ -221,3 +221,8 @@ export async function triageList(db: Sql, ws: string) {
       state: t?.state ?? "new", note: t?.note ?? null, set_name: t?.set_name ?? null, set_at: t?.set_at ?? null, version: t?.version ?? 0 };
   })).reverse();
 }
+
+// Explanation jobs that involved one run, with the model request's duration from the ledger (null in recorded mode: no request was made).
+export const explanationsForRun = (db: Sql, ws: string, run: string) => db.all<{ id: string; status: string; mode: string; error: string | null; created_at: string; latency_ms: number | null; model: string | null }>(
+  `SELECT j.id, j.status, j.mode, j.error, j.created_at, l.latency_ms, l.model FROM jobs j LEFT JOIN ledger l ON l.run_id = j.workspace_id || ':' || j.id
+   WHERE j.workspace_id = ?1 AND j.kind = 'explain' AND (json_extract(j.input, '$.before_run') = ?2 OR json_extract(j.input, '$.after_run') = ?2) ORDER BY j.created_at DESC LIMIT 20`, ws, run);

@@ -1,4 +1,6 @@
 // copied from bidpilot@2ff7bc9
+// local change (changeproof): the duration of the model request is recorded on the ledger row as latency_ms
+// (migration 0005_latency.sql) and returned as latencyMs. Nothing else differs from the copied file.
 // The only module allowed to call the Anthropic SDK. Every paid call is
 // reserved against the ledger first and settled from response usage after.
 import Anthropic from "@anthropic-ai/sdk";
@@ -78,8 +80,8 @@ export function pricesStale(now = new Date()): boolean {
 }
 
 export type MeteredResult<T> =
-  | { ok: true; data: T; runId: string; model: string; promptVersion: string; costNano: number }
-  | { ok: false; reason: "refusal" | "truncated" | "malformed"; runId: string; costNano: number };
+  | { ok: true; data: T; runId: string; model: string; promptVersion: string; costNano: number; latencyMs: number }
+  | { ok: false; reason: "refusal" | "truncated" | "malformed"; runId: string; costNano: number; latencyMs: number };
 
 export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KEY?: string }, db: Db, a: {
   runId: string; purpose: string; model: string; promptVersion: string;
@@ -102,12 +104,15 @@ export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KE
   await reserve(db, a.runId, reservedNano, a);
 
   let res;
+  const sentAt = Date.now();
+  const tookMs = async () => { const ms = Date.now() - sentAt; await db.run("UPDATE ledger SET latency_ms = ? WHERE run_id = ?", ms, a.runId).catch(() => 0); return ms; };
   try {
     res = await client.messages.parse({
       model: a.model, max_tokens: a.maxTokens, system: a.system, messages,
       output_config: { effort: "low", format: zodOutputFormat(a.schema) },
     });
   } catch (e) {
+    await tookMs();
     if (e instanceof Anthropic.APIError && typeof e.status === "number" && e.status >= 400 && e.status < 500) {
       await release(db, a.runId, reservedNano);
     } else {
@@ -122,7 +127,7 @@ export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KE
   const costNano = u.input_tokens * price.in + cw * price.in * 2 + Math.ceil(cr * price.in / 10) + u.output_tokens * price.out;
   await settle(db, a.runId, reservedNano, costNano, { input: inTok, output: u.output_tokens, stop: res.stop_reason, requestId: res._request_id ?? null });
 
-  const base = { runId: a.runId, costNano };
+  const base = { runId: a.runId, costNano, latencyMs: await tookMs() };
   if (res.stop_reason === "refusal") return { ok: false, reason: "refusal", ...base };
   if (res.stop_reason === "max_tokens") return { ok: false, reason: "truncated", ...base };
   if (res.parsed_output == null) return { ok: false, reason: "malformed", ...base };

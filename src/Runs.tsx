@@ -74,7 +74,8 @@ export function Triage() {
 }
 
 /* ---------- run detail ---------- */
-type RunData = { run: Bundle & { imported_at: string; bundle_sha256: string }; triage: (Tri & { step_n: number })[] };
+type RunData = { run: Bundle & { imported_at: string; bundle_sha256: string }; triage: (Tri & { step_n: number })[];
+  explanations: { id: string; status: string; mode: string; error: string | null; created_at: string; latency_ms: number | null; model: string | null }[] };
 
 export function RunDetail({ url }: { url: URL }) {
   const id = url.searchParams.get("id") ?? "";
@@ -111,7 +112,10 @@ export function RunDetail({ url }: { url: URL }) {
             <thead><tr><th>Attempt</th><th>Result</th><th>Took</th><th>Started</th><th>What the runner saw</th><th>Frame at the end of the attempt</th></tr></thead>
             <tbody>{s.attempts.map((a) => <tr key={a.n} data-attempt={`${sid}.a${a.n}`}>
               <td data-l="attempt">{a.n} of {s.attempts.length}</td><td><span className={`st ${a.result === "pass" ? "pass" : "fail"}`}>{a.result === "pass" ? `${STATUS.pass.glyph} PASS` : `${STATUS.fail.glyph} FAIL`}</span></td>
-              <td data-l="took">{a.ms} ms</td><td data-l="started">{a.at.slice(11, 23)}</td><td className="err">{a.error ?? "assertion held"}</td>
+              <td data-l="took">{a.ms} ms</td><td data-l="started">{a.at.slice(11, 23)}</td><td className="err">{a.error === null ? "assertion held" : a.n > 1 && a.error === s.attempts[0]!.error ? "same error as attempt 1" : a.error}
+                {s.attempts.length > 1 && <span className="ln dim">{s.console.filter((c) => c.attempt === a.n).length} console lines, {s.network.filter((q) => q.attempt === a.n).length} requests in this attempt</span>}
+                {s.attempts.length > 1 && s.console.map((c, i) => c.attempt === a.n && <span className="ln" key={`c${i}`}><span className="dim">con{i + 1}</span> [{c.level}] {c.text}</span>)}
+                {s.attempts.length > 1 && s.network.map((q, i) => q.attempt === a.n && <span className="ln" key={`n${i}`}><span className="dim">net{i + 1}</span> {q.method} {q.path} {q.status ?? "no response"} {q.ms == null ? "" : `${q.ms} ms`}</span>)}</td>
               <td>{thumb(a.frame ?? (a.n === s.attempts.length ? s.frame : null), `Frame after attempt ${a.n} of step ${pad(s.n)}, ${s.name}`)}</td>
             </tr>)}</tbody></table></div>}
           {s.attempts.length > 1 && <p className="note">{s.attempts.length} attempts, all kept. The step's result is {STATUS[st].word}: {st === "flaky" ? "the last attempt passed after an earlier one failed" : "the last attempt failed"}.</p>}
@@ -133,6 +137,13 @@ export function RunDetail({ url }: { url: URL }) {
               </details>)}
         </>;
       })()}
+      <section className="band" id="explanations">
+        <h2>Explanations requested for this run</h2>
+        {!q.data!.explanations.length ? <p className="dim">None yet. An explanation is requested from the comparison screen and never changes anything recorded here.</p>
+          : <div className="scroll"><table className="stack"><thead><tr><th>Requested</th><th>Mode</th><th>Outcome</th><th>Model request took</th></tr></thead>
+            <tbody>{q.data!.explanations.map((x) => <tr key={x.id}><td data-l="requested">{fmtStamp(x.created_at)}</td><td data-l="mode">{x.mode}{x.model ? `, ${x.model}` : ""}</td><td data-l="outcome">{x.status}{x.error ? ` (${x.error})` : ""}</td>
+              <td data-l="model request took">{x.latency_ms == null ? (x.mode === "recorded" ? "no request: recorded example" : "not recorded") : `${x.latency_ms} ms`}</td></tr>)}</tbody></table></div>}
+      </section>
       <p className="note">{NOTE}</p>
     </>}
   </div>;
