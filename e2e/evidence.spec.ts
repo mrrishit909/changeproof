@@ -56,6 +56,12 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 7
       await page.getByRole("button", { name: "Frame list" }).click();
       await shot("workspace-frame-list");
     }
+    if (w >= 768 || w === 390) {
+      await page.goto("/triage"); await expect(page.locator(".tri-list li")).toHaveCount(2); await shot("triage", true);
+      await page.goto("/run?id=r-2304-d-01#step-5"); await expect(page.locator('[data-attempt="2304-D-05.a2"]')).toBeVisible(); await shot("run-detail-flaky");
+      await page.goto("/run?id=r-2304-p-01"); await expect(page.locator('[data-attempt="2304-P-07.a3"]')).toBeVisible(); await shot("run-detail", true);
+      await page.goto("/journeys"); await expect(page.locator("[data-journey]")).toHaveCount(1); await shot("journeys", true);
+    }
     if (w === 1440 || w === 390) {
       await page.goto("/releases"); await expect(page.locator(".rels li")).toHaveCount(2); await settle(page); await shot("releases");
       // Operational states, each through the real code path: a slow response, a failed one with retry, and a list with nothing in it.
@@ -76,10 +82,6 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 7
       await page.goto("/reports?before=2291&after=2304");
       await expect(page.getByText("No report has been shared from this workspace yet.")).toBeVisible();
       await shot("state-empty");
-      await page.goto("/triage"); await expect(page.locator(".tri-list li")).toHaveCount(2); await shot("triage", true);
-      await page.goto("/run?id=r-2304-d-01#step-5"); await expect(page.locator('[data-attempt="2304-D-05.a2"]')).toBeVisible(); await shot("run-detail-flaky");
-      await page.goto("/run?id=r-2304-p-01"); await expect(page.locator('[data-attempt="2304-P-07.a3"]')).toBeAttached(); await shot("run-detail", true);
-      await page.goto("/journeys"); await expect(page.locator("[data-journey]")).toHaveCount(1); await shot("journeys", true);
       await page.goto("/reports?before=2291&after=2304");
       await page.getByRole("button", { name: "Create report link" }).click();
       await expect(page.locator("[data-report]")).toHaveCount(1);
@@ -93,5 +95,27 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 7
     }
     // A visitor with no session gets 401 from /api/session, and the 404 page is a real 404: both are expected. So is the one request this test aborts on purpose.
     expect(errors.filter((e) => !/status of (401|404)|ERR_FAILED/.test(e))).toEqual([]);
+  });
+}
+
+// WCAG 1.4.10 reflow and 1.4.4 resize: the two main screens at 320 CSS px wide, and at 200% zoom of a 1440x900 window
+// (which is a 720x450 CSS px viewport at twice the pixel density).
+for (const [name, opts] of [["reflow-320", { viewport: { width: 320, height: 640 } }], ["zoom-200", { viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 }]] as const) {
+  test(`${name}: landing and workspace stay usable with no sideways scroll`, async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ ...opts, baseURL });
+    const page = await context.newPage();
+    await page.goto("/");
+    await settle(page);
+    expect(await overflow(page), "landing").toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `evidence/${name}-landing.png` });
+    await page.getByRole("button", { name: "Open this comparison" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Guest checkout, 1 item, card payment" })).toBeVisible();
+    await expect(page.locator("#list .row.sel")).toContainText("07 Review and pay");
+    await settle(page);
+    expect(await overflow(page), "workspace").toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `evidence/${name}-workspace.png` });
+    await page.locator("#list .row.sel").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `evidence/${name}-workspace-step.png` });
+    await context.close();
   });
 }

@@ -192,7 +192,7 @@ test("demo journey: compare releases, find the covered Pay button, read the expl
   expect(readdirSync(folder).sort()).toEqual(["frames", "index.html", "report.json"]);
   const snap = JSON.parse(readFileSync(join(folder, "report.json"), "utf8"));
   expect(snap).toMatchObject({ schema: "changeproof.report/1", runner_verdict: "pass", decision: { state: "approved", by_name: "Oluwaseun Adebayo-Fitzgerald" } });
-  expect(readdirSync(join(folder, "frames")).sort()).toEqual(["2291-D-08.png", "2291-P-08.png", "2305-D-08.png", "2305-P-08.png"]);
+  expect(readdirSync(join(folder, "frames")).sort()).toEqual(["2291-D-08.webp", "2291-P-08.webp", "2305-D-08.webp", "2305-P-08.webp"]);
   expect(existsSync(join(folder, "index.html"))).toBe(true);
   expect(readFileSync(join(folder, "index.html"), "utf8")).not.toMatch(/127\.0\.0\.1|@fernhill\.test|\/api\/|sha256=/);
 
@@ -433,7 +433,7 @@ test("frames: the selected pair is painted in every compare mode on both profile
     await img.decode().catch(() => undefined);
     return { src: img.getAttribute("src"), ok: img.complete && img.naturalWidth > 0 && r.width > 0 && r.height > 0, lazy: img.loading === "lazy" };
   })));
-  for (const [vp, w] of [["Phone 390×844", 390], ["Desktop 1280×800", 1280]] as const) {
+  for (const [vp, w] of [["Phone 390×844", 390], ["Desktop 1280×800", 960]] as const) {   // desktop frames are stored 960 wide
     await page.getByRole("button", { name: new RegExp(`^${vp}`) }).click();
     for (const step of [7, 5, 1]) {
       await page.locator("#strip .cell").nth(step - 1).click();
@@ -498,18 +498,25 @@ test("run detail lists every attempt with its own frame and timing; triage is se
   await rail(page).getByRole("link", { name: "Run detail: every attempt with its frame" }).click();
   await expect(page).toHaveURL(/\/run\?id=r-2304-p-01#step-7/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run r-2304-p-01");
+  // The failing step leads; the six steps that simply passed are folded into one row; the unreached step follows.
+  await expect(page.locator(".steps > li").first()).toHaveAttribute("id", "step-7");
+  await expect(page.locator("details.passed summary")).toContainText("6 steps passed on the first attempt");
+  await expect(page.locator("#step-1")).toBeHidden();
+  await page.locator("details.passed summary").click();
+  await expect(page.locator("#step-1")).toBeVisible();
+  await page.locator("details.passed summary").click();
   const s7 = page.locator("#step-7");
   await expect(s7.locator("tbody tr")).toHaveCount(3);
   await expect(s7.locator("tbody tr").first()).toContainText("1 of 3");
   await expect(s7.locator("tbody tr").first()).toContainText("intercepts pointer events");
-  for (const n of [1, 2, 3]) await expect(s7.locator(`[data-attempt="2304-P-07.a${n}"] img`)).toHaveAttribute("src", `/evidence/r-2304-p-01/2304-P-07.a${n}.png`);
+  for (const n of [1, 2, 3]) await expect(s7.locator(`[data-attempt="2304-P-07.a${n}"] img`)).toHaveAttribute("src", `/evidence/r-2304-p-01/2304-P-07.a${n}.webp`);
   await expect(page.locator("#step-8")).toContainText("Not reached");
   await expect(page.locator("#step-1 form.tri")).toHaveCount(0);          // a passing step has nothing to triage
   // Flaky step on the desktop run: two attempts, two different frames, both with timings.
   await page.goto("/run?id=r-2304-d-01#step-5");
   const s5 = page.locator("#step-5");
   await expect(s5.locator("tbody tr")).toHaveText([/1 of 2.*FAIL.*\d+ ms.*expected '£38\.50', received '£34\.00'.*2304-D-05\.a1/, /2 of 2.*PASS.*\d+ ms.*assertion held.*2304-D-05\.a2/]);
-  await expect.poll(() => s5.locator("img").evaluateAll((imgs) => imgs.length === 2 && imgs.every((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth === 1280))).toBe(true);
+  await expect.poll(() => s5.locator("img").evaluateAll((imgs) => imgs.length === 2 && imgs.every((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth === 960))).toBe(true);
   await expect(s5).toContainText("2 attempts, all kept. The step's result is flaky pass");
   // Triage it as a known issue.
   const tri = s5.locator("form.tri");
@@ -560,4 +567,40 @@ test("journeys are read only: steps, selectors, targets and the review record ar
   await expect(page.locator("main")).toContainText("not configured: the runner refuses this key");
   await expect(page.locator("main input, main textarea, main select, main [contenteditable], main form")).toHaveCount(0);
   expect((await page.request.post("/api/journeys", { data: { target: "https://example.com" } })).status()).toBe(404);
+});
+
+test("walkthrough: the sign-off decision with synthetic data, no sign-in, no API call, keyboard only", async ({ page }) => {
+  const calls: string[] = [];
+  page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/api/")) calls.push(r.url()); });
+  await page.goto("/walkthrough");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Is build 2304 safe to sign off?");
+  await expect(page.locator("#fact")).toContainText("1/3 pass, 1 fail, 1 not reached");
+  await expect(page.locator("#lb svg")).toHaveAttribute("aria-label", /A promo bar fixed to the bottom covers the Pay button/);
+  // Keyboard only from here.
+  await page.locator('[data-step="3"]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#stepN")).toHaveText("03: See order confirmation");
+  await expect(page.locator('[data-step="3"]')).toBeFocused();
+  await page.locator('[data-step="2"]').focus(); await page.keyboard.press("Enter");
+  await page.locator("#pos").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator("#pos")).toHaveAttribute("aria-valuetext", "55% before, 45% after");
+  expect(await page.locator("#cmp").evaluate((e) => getComputedStyle(e).getPropertyValue("--pos"))).toBe("55%");
+  // Approval is blocked by the runner's result, whatever the explanation says.
+  await expect(page.locator("#approve")).toHaveAttribute("aria-disabled", "true");
+  await page.locator("#approve").focus(); await page.keyboard.press("Enter");
+  await expect(page.locator("#out")).toHaveText("Not approved. The runner's failed assertion blocks sign-off.");
+  await page.locator("#rerun").focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Is build 2305 safe to sign off?");
+  await expect(page.locator("#fact")).toContainText("All 3 assertions passed");
+  await expect(page.locator("#ai")).toContainText("nothing to explain");
+  await expect(page.locator("#approve")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#out")).toContainText("Build 2305 approved by you.");
+  expect(calls).toEqual([]);
+  const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(r.violations.map((v) => `${v.id} ${v.nodes[0]?.target}`)).toEqual([]);
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector(".bar")!).transitionDuration)).toBe("0s");   // nothing animates, so reduced motion needs no variant
+  await page.setViewportSize({ width: 320, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
