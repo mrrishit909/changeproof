@@ -1,4 +1,4 @@
-// copied from bidpilot@c0e41b5
+// copied from bidpilot@e96690c
 // Small shared pieces: D1 adapter, signed session cookie, CSV, hashing.
 import type { Db } from "./meter";
 
