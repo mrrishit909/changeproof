@@ -1,10 +1,4 @@
 User-agent: *
 Allow: /$
 Allow: /pricing$
-Disallow: /api/
-Disallow: /r/
-Disallow: /releases
-Disallow: /compare
-Disallow: /reports
-Disallow: /activity
-Disallow: /evidence/
+Disallow: /

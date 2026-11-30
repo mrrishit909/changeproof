@@ -49,7 +49,7 @@ export function Landing() {
             const b = statusOf(s);
             return <a key={s.n} className={`lc${s.n === 7 ? " hot" : ""}`} href={SAMPLE.replace("step=7", `step=${s.n}`)} onClick={(e) => { e.preventDefault(); void open(s.n); }}>
               <span className="vh">Open step {pad(s.n)}, {s.name}. Before {STATUS[statusOf(A.steps[s.n - 1])].word}, after {STATUS[b].word}.</span>
-              <span aria-hidden="true">{pad(s.n)} {s.short}</span>
+              <span aria-hidden="true">{pad(s.n)} <span className="sn">{s.short}</span></span>
               <span className="lth"><Shot run={A} step={A.steps[s.n - 1]} side="A" thumb eager /><Shot run={B} step={s} side="B" thumb eager /></span>
               <span aria-hidden="true" className={b === "pass" ? "" : "f"}>B {STATUS[b].glyph} {STATUS[b].word}</span>
             </a>;
