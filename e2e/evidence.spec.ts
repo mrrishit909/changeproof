@@ -4,10 +4,15 @@ import { expect, test, type Page } from "@playwright/test";
 test.skip(({ browserName }) => browserName !== "chromium", "screenshots are taken once");
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-// Fonts ready and every image that is on screen fully decoded, so no screenshot shows a half-loaded frame.
+// Fonts ready and every image that is on screen fetched and decoded, so no screenshot shows an unpainted frame.
 const settle = async (page: Page) => {
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForFunction(() => [...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.width === 0 || (i.complete && i.naturalWidth > 0); }));
+  await page.waitForFunction(async () => {
+    const seen = [...document.images].filter((i) => { const r = i.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.width > 0; });
+    await Promise.all(seen.map((i) => i.decode().catch(() => undefined)));
+    return seen.every((i) => i.complete && i.naturalWidth > 0);
+  });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 };
 
 for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 740]] as const) {
@@ -15,7 +20,9 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 7
     const errors: string[] = [];
     page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
     page.on("pageerror", (e) => errors.push(e.message));
-    const shot = async (name: string, fullPage = false) => { await settle(page); expect(await overflow(page), `${name}: horizontal overflow`).toBeLessThanOrEqual(0); await page.screenshot({ path: `evidence/${name}-${w}x${h}.png`, fullPage }); };
+    const shot = async (name: string, fullPage = false) => {
+      if (fullPage) { await page.evaluate(async () => { for (const i of document.images) { i.loading = "eager"; await i.decode().catch(() => undefined); } }); }
+      await settle(page); expect(await overflow(page), `${name}: horizontal overflow`).toBeLessThanOrEqual(0); await page.screenshot({ path: `evidence/${name}-${w}x${h}.png`, fullPage }); };
     await page.setViewportSize({ width: w, height: h });
     await page.goto("/");
     await settle(page);
@@ -59,6 +66,7 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 7
       await settle(page);
       await shot("report-public", true);
       await page.goto("/activity"); await expect(page.getByRole("heading", { name: "Imported runs" })).toBeVisible(); await shot("activity", true);
+      await page.goto("/pricing"); await expect(page.getByRole("heading", { level: 1, name: "Pricing" })).toBeVisible(); await shot("pricing", true);
       await page.goto("/no-such-page"); await shot("404");
     }
     // A visitor with no session gets 401 from /api/session, and the 404 page is a real 404: both are expected.
