@@ -109,7 +109,7 @@ export function Activity() {
         <h2>Imported runs</h2>
         {!d.runs.length ? <p className="state">No run has been imported yet.</p> : <div className="scroll"><table>
           <thead><tr><th>Run</th><th>Build</th><th>Profile</th><th>Runner result</th><th>Attempts kept</th><th>Imported</th></tr></thead>
-          <tbody>{d.runs.map((r) => <tr key={r.run_id}><td>{r.run_id}</td><td>#{r.build_id} {r.commit_sha}</td><td>{r.profile_id}<br />{r.browser}</td><td><V v={r.verdict} /> {r.tally}</td><td>{r.attempts}</td><td>{fmtStamp(r.imported_at)}<br /><span className="dim">sha256 {r.bundle_sha256.slice(0, 12)}</span></td></tr>)}</tbody>
+          <tbody>{d.runs.map((r) => <tr key={r.run_id}><td><Link to={`/run?id=${r.run_id}`}>{r.run_id}</Link></td><td>#{r.build_id} {r.commit_sha}</td><td>{r.profile_id}<br />{r.browser}</td><td><V v={r.verdict} /> {r.tally}</td><td>{r.attempts}</td><td>{fmtStamp(r.imported_at)}<br /><span className="dim">sha256 {r.bundle_sha256.slice(0, 12)}</span></td></tr>)}</tbody>
         </table></div>}
         <p className="note">Runs are immutable. A rerun is a new run ID; the same run ID imported twice is stored once.</p>
       </div>
@@ -125,11 +125,8 @@ export function Activity() {
       </div>
     </section>
     {d.journey && <section className="band">
-      <h2>Reviewed journey: {d.journey.name}</h2>
-      <p className="meta">{d.journey.id} · version {d.journey.version} · reviewed by {d.journey.reviewed_by} on {d.journey.reviewed_on} · source sha256 {d.journey.sha256.slice(0, 12)}</p>
-      <div className="scroll"><table><thead><tr><th>Step</th><th>Action</th><th>Assertion</th></tr></thead>
-        <tbody>{d.journey.steps.map((s) => <tr key={s.n}><td className="nm">{String(s.n).padStart(2, "0")} {s.name}</td><td>{s.action}</td><td>{s.assertion}</td></tr>)}</tbody></table></div>
-      <p className="note">Read only here. A journey changes through a reviewed commit to <code>runner/journeys/</code>, which changes the hash every run records.</p>
+      <h2>Reviewed journey</h2>
+      <p>{d.journey.name}, version {d.journey.version}, {d.journey.steps.length} steps, reviewed by {d.journey.reviewed_by} on {d.journey.reviewed_on}. <Link to="/journeys">Read the journey, its selectors and the allow-listed targets</Link>. Failed and flaky steps are listed under <Link to="/triage">Triage</Link>.</p>
     </section>}
     <section className="band two">
       <div>
@@ -153,16 +150,16 @@ export function Activity() {
 /* ---------- pricing: a hypothesis, and a real pilot-interest form ---------- */
 export function Pricing() {
   const { say } = useApp();
-  const [f, setF] = useState({ email: "", plan: "team", note: "", consent: false });
+  const [f, setF] = useState({ email: "", organisation: "", plan: "team", note: "", consent: false });
   const [st, setSt] = useState<{ kind: "idle" | "busy" | "done" | "bad"; text: string }>({ kind: "idle", text: "" });
-  const why = !f.email.trim() ? "Enter an email address." : !f.consent ? "Tick the consent box so your details may be stored." : null;
+  const why = !f.email.trim() ? "Enter an email address." : !f.organisation.trim() ? "Say which team or agency this is for." : !f.consent ? "Tick the consent box so your details may be stored." : null;
   const send = async () => {
     if (why || st.kind === "busy") { if (why) { setSt({ kind: "bad", text: why }); say(why); } return; }
     setSt({ kind: "busy", text: "" });
     try {
-      await api("/api/pilot-interest", "POST", { email: f.email.trim(), plan: f.plan, note: f.note.trim() || undefined, consent: true });
+      await api("/api/pilot-interest", "POST", { email: f.email.trim(), organisation: f.organisation.trim(), plan: f.plan, note: f.note.trim() || undefined, consent: true });
       const text = "Thank you. Your interest is recorded and kept private. Nothing was bought and nothing will be charged.";
-      setSt({ kind: "done", text }); say(text); setF({ email: "", plan: f.plan, note: "", consent: false });
+      setSt({ kind: "done", text }); say(text); setF({ email: "", organisation: "", plan: f.plan, note: "", consent: false });
     } catch (e) {
       const text = (e as ApiError).code === "bad_request" ? "That does not look like an email address. Nothing was stored." : `${(e as ApiError).message} Your details are still in the form.`;
       setSt({ kind: "bad", text }); say(text);
@@ -173,10 +170,21 @@ export function Pricing() {
     <p className="lede">A price hypothesis, not an offer. ChangeProof is not on sale: nothing can be bought here, no card is asked for, and these numbers have not been tested with buyers.</p>
     <ul className="plans">
       <li><p className="eyebrow">Hypothesis · team</p><p className="n">$79 <small>per month, per team</small></p>
-        <p>Private release histories, team review with a named sign-off, and signed imports from your own runner or CI.</p></li>
+        <p>For one product team that signs off its own releases.</p>
+        <dl className="manifest">
+          <dt>included</dt><dd>10 reviewed journeys, 2 owned targets, any number of frames and reruns, 12 months of release history, unlimited reviewers and read-only seats</dd>
+          <dt>explanations</dt><dd>100 AI explanations a month; runner results and sign-off never depend on them</dd>
+          <dt>built today</dt><dd>one journey, signed imports, comparison, triage, named sign-off, shareable reports</dd>
+        </dl></li>
       <li><p className="eyebrow">Hypothesis · agency</p><p className="n">$199 <small>per month</small></p>
-        <p>The team plan for several client projects, with client-branded release reports. Branding is planned and not built yet.</p></li>
+        <p>For an agency that signs off releases for clients.</p>
+        <dl className="manifest">
+          <dt>included</dt><dd>10 client workspaces, each with the team allowance, and client-branded release reports</dd>
+          <dt>move up when</dt><dd>you need a second workspace, a report under a client's name, or more than 10 journeys</dd>
+          <dt>built today</dt><dd>reports are not branded yet and there is one workspace per sign-in</dd>
+        </dl></li>
     </ul>
+    <p className="offer"><b>Pilot offer.</b> The first five teams get 60 days free on their own fixture or preview app, with setup help, in exchange for two 30-minute feedback calls. No card, no automatic conversion. This is an intention, not a contract.</p>
     <section className="band two">
       <div>
         <h2>Why flat, and why these numbers</h2>
@@ -192,11 +200,13 @@ export function Pricing() {
         <h2>Tell us you would try a pilot</h2>
         <label htmlFor="pi-email">Work email</label>
         <input id="pi-email" type="text" inputMode="email" autoComplete="email" maxLength={190} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+        <label htmlFor="pi-org">Team or agency</label>
+        <input id="pi-org" type="text" autoComplete="organization" maxLength={120} value={f.organisation} onChange={(e) => setF({ ...f, organisation: e.target.value })} />
         <label htmlFor="pi-plan">Which plan fits</label>
         <select id="pi-plan" value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}><option value="team">Team, $79 per month</option><option value="agency">Agency, $199 per month</option></select>
         <label htmlFor="pi-note">What would you check before each release? <span>(optional)</span></label>
         <input id="pi-note" type="text" maxLength={500} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
-        <label className="chk"><input type="checkbox" checked={f.consent} onChange={(e) => setF({ ...f, consent: e.target.checked })} /> I agree that ChangeProof may store this email address and note in order to contact me about a pilot.</label>
+        <label className="chk"><input type="checkbox" checked={f.consent} onChange={(e) => setF({ ...f, consent: e.target.checked })} /> I agree that ChangeProof may store this email address, organisation and note in order to contact me about a pilot.</label>
         <button className="btn solid" aria-disabled={!!why || st.kind === "busy"}>{st.kind === "busy" ? "Sending" : "Register pilot interest"}</button>
         {st.text ? <p className={st.kind === "done" ? "okmsg" : "jerr"} role={st.kind === "bad" ? "alert" : "status"} id="pi-msg">{st.text}</p> : why && <p className="why">{why}</p>}
         <p className="note">Stored privately on the server. No page or API of this site can read the list back, and it is used for nothing else.</p>
