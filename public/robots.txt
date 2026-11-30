@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /$
+Disallow: /api/
+Disallow: /r/
+Disallow: /releases
+Disallow: /compare
+Disallow: /reports
+Disallow: /activity
+Disallow: /evidence/

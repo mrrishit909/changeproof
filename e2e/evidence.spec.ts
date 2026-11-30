@@ -1,0 +1,67 @@
+// Writes real screenshots of the built app into evidence/, and checks for console errors and sideways overflow. Chromium only.
+import { expect, test, type Page } from "@playwright/test";
+
+test.skip(({ browserName }) => browserName !== "chromium", "screenshots are taken once");
+
+const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+// Fonts ready and every image that is on screen fully decoded, so no screenshot shows a half-loaded frame.
+const settle = async (page: Page) => {
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForFunction(() => [...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.width === 0 || (i.complete && i.naturalWidth > 0); }));
+};
+
+for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 740]] as const) {
+  test(`screenshots at ${w}x${h}`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+    page.on("pageerror", (e) => errors.push(e.message));
+    const shot = async (name: string, fullPage = false) => { await settle(page); expect(await overflow(page), `${name}: horizontal overflow`).toBeLessThanOrEqual(0); await page.screenshot({ path: `evidence/${name}-${w}x${h}.png`, fullPage }); };
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto("/");
+    await settle(page);
+    await shot("landing");
+    if (w === 1440 || w === 390) await shot("landing-full", true);
+    await page.getByRole("button", { name: "Open this comparison" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Guest checkout, 1 item, card payment" })).toBeVisible();
+    await settle(page);
+    await shot("workspace-phone-profile");
+    if (w <= 760) {
+      await page.getByRole("button", { name: "Explanation" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Request explanation" }).click();
+      await expect(page.getByRole("dialog").getByText("Recorded example, not a live analysis")).toBeVisible();
+      await page.waitForTimeout(300);
+      await shot("workspace-sheet");
+      await page.getByRole("button", { name: "Close" }).click();
+    } else {
+      await page.getByRole("button", { name: "Request explanation" }).click();
+      await expect(page.getByText("Recorded example, not a live analysis")).toBeVisible();
+      await shot("workspace-explained", true);
+      await page.getByRole("button", { name: /^Desktop/ }).click();
+      await expect(page.getByRole("slider", { name: /Swipe divider/ })).toBeVisible();
+      await settle(page);
+      await shot("workspace-desktop-swipe");
+      await page.getByRole("button", { name: "2-up" }).click();
+      await page.getByRole("button", { name: "Zoom both to target" }).click();
+      await page.waitForTimeout(300);
+      await shot("workspace-desktop-2up-zoom");
+      await page.getByRole("button", { name: "Onion skin" }).click();
+      await shot("workspace-desktop-onion");
+      await page.getByRole("button", { name: "Frame list" }).click();
+      await shot("workspace-frame-list");
+    }
+    if (w === 1440 || w === 390) {
+      await page.goto("/releases"); await expect(page.locator(".rels li")).toHaveCount(2); await settle(page); await shot("releases");
+      await page.goto("/reports?before=2291&after=2304");
+      await page.getByRole("button", { name: "Create report link" }).click();
+      await expect(page.locator("[data-report]")).toHaveCount(1);
+      await shot("reports");
+      await page.goto(await page.getByRole("link", { name: "Open report" }).getAttribute("href") as string);
+      await settle(page);
+      await shot("report-public", true);
+      await page.goto("/activity"); await expect(page.getByRole("heading", { name: "Imported runs" })).toBeVisible(); await shot("activity", true);
+      await page.goto("/no-such-page"); await shot("404");
+    }
+    // A visitor with no session gets 401 from /api/session, and the 404 page is a real 404: both are expected.
+    expect(errors.filter((e) => !/status of (401|404)/.test(e))).toEqual([]);
+  });
+}
