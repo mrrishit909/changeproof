@@ -1,0 +1,120 @@
+// copied from bidpilot@c0e41b5
+// The only module allowed to call the Anthropic SDK. Every paid call is
+// reserved against the ledger first and settled from response usage after.
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import type { z } from "zod";
+
+// Minimal SQL seam: D1 in the Worker, node:sqlite in tests.
+export interface Db {
+  run(sql: string, ...params: unknown[]): Promise<number>; // rows changed
+  first<T>(sql: string, ...params: unknown[]): Promise<T | null>;
+}
+
+// Integer nano-USD per token. Source: platform.claude.com/docs/en/about-claude/pricing
+export const PRICES = {
+  checkedOn: "2026-11-29",
+  maxAgeDays: 45,
+  models: {
+    "claude-haiku-5-5": { in: 100, out: 500, maxPromptTokens: 100_000 }, // 5x rate above 100K: refused instead
+    "claude-sonnet-5-5": { in: 2000, out: 10000, maxPromptTokens: 200_000 },
+  } as Record<string, { in: number; out: number; maxPromptTokens: number }>,
+};
+
+export type Refusal =
+  | "no_key" | "kill_switch" | "stale_prices" | "unknown_model"
+  | "prompt_too_large" | "cap_reached" | "ledger_unavailable" | "duplicate_run";
+
+export class PaidCallRefused extends Error {
+  constructor(public reason: Refusal) { super(`paid call refused: ${reason}`); }
+}
+
+export async function reserve(db: Db, runId: string, nano: number, meta: { purpose: string; model: string; promptVersion: string }, now = new Date()): Promise<void> {
+  let inserted: number;
+  try {
+    inserted = await db.run(
+      "INSERT OR IGNORE INTO ledger (run_id, created_at, purpose, model, prompt_version, reserved_nano, status) VALUES (?,?,?,?,?,?, 'pending')",
+      runId, now.toISOString(), meta.purpose, meta.model, meta.promptVersion, nano);
+  } catch { throw new PaidCallRefused("ledger_unavailable"); }
+  if (inserted !== 1) throw new PaidCallRefused("duplicate_run");
+  // Atomic check-and-reserve: one statement, so concurrent requests cannot both pass.
+  const ok = await db.run(
+    "UPDATE budget SET reserved_nano = reserved_nano + ?1 WHERE id = 1 AND kill = 0 AND settled_nano + reserved_nano + ?1 <= cap_nano", nano);
+  if (ok !== 1) {
+    await db.run("UPDATE ledger SET status = 'refused' WHERE run_id = ?", runId);
+    const b = await db.first<{ kill: number }>("SELECT kill FROM budget WHERE id = 1");
+    throw new PaidCallRefused(!b ? "ledger_unavailable" : b.kill ? "kill_switch" : "cap_reached");
+  }
+  await db.run("UPDATE ledger SET status = 'reserved' WHERE run_id = ?", runId);
+}
+
+export async function settle(db: Db, runId: string, reservedNano: number, actualNano: number, u: { input: number; output: number; stop: string | null; requestId: string | null }) {
+  await db.run("UPDATE budget SET reserved_nano = reserved_nano - ?, settled_nano = settled_nano + ? WHERE id = 1", reservedNano, actualNano);
+  await db.run("UPDATE ledger SET status = 'settled', settled_nano = ?, input_tokens = ?, output_tokens = ?, stop_reason = ?, request_id = ? WHERE run_id = ?",
+    actualNano, u.input, u.output, u.stop, u.requestId, runId);
+}
+
+// Provider rejected the request before doing work (4xx): nothing was billed.
+export async function release(db: Db, runId: string, reservedNano: number) {
+  await db.run("UPDATE budget SET reserved_nano = reserved_nano - ? WHERE id = 1", reservedNano);
+  await db.run("UPDATE ledger SET status = 'released', settled_nano = 0 WHERE run_id = ?", runId);
+}
+
+// Outcome unknown (timeout, dropped connection, 5xx): the reservation stays held until a human reconciles it.
+export async function markUnknown(db: Db, runId: string) {
+  await db.run("UPDATE ledger SET status = 'unknown' WHERE run_id = ?", runId);
+}
+
+export function pricesStale(now = new Date()): boolean {
+  return (now.getTime() - Date.parse(PRICES.checkedOn)) / 86_400_000 > PRICES.maxAgeDays;
+}
+
+export type MeteredResult<T> =
+  | { ok: true; data: T; runId: string; model: string; promptVersion: string; costNano: number }
+  | { ok: false; reason: "refusal" | "truncated" | "malformed"; runId: string; costNano: number };
+
+export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KEY?: string }, db: Db, a: {
+  runId: string; purpose: string; model: string; promptVersion: string;
+  system: string; user: string; schema: S; maxTokens: number;
+}): Promise<MeteredResult<z.infer<S>>> {
+  if (!env.ANTHROPIC_API_KEY) throw new PaidCallRefused("no_key");
+  if (pricesStale()) throw new PaidCallRefused("stale_prices");
+  const price = PRICES.models[a.model];
+  if (!price) throw new PaidCallRefused("unknown_model");
+
+  // maxRetries 0: an automatic retry after an unknown outcome would spend outside the reservation.
+  // timeout (ms) is below any caller-side race, so a slow call ends here and is recorded as unknown, not abandoned.
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 60_000 });
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: a.user }];
+  const { input_tokens } = await client.messages.countTokens({ model: a.model, system: a.system, messages }); // free endpoint
+  if (input_tokens > price.maxPromptTokens) throw new PaidCallRefused("prompt_too_large");
+
+  // Worst case: all counted input plus the full output allowance (thinking is billed as output and is inside max_tokens).
+  const reservedNano = input_tokens * price.in + a.maxTokens * price.out;
+  await reserve(db, a.runId, reservedNano, a);
+
+  let res;
+  try {
+    res = await client.messages.parse({
+      model: a.model, max_tokens: a.maxTokens, system: a.system, messages,
+      output_config: { effort: "low", format: zodOutputFormat(a.schema) },
+    });
+  } catch (e) {
+    if (e instanceof Anthropic.APIError && typeof e.status === "number" && e.status >= 400 && e.status < 500) {
+      await release(db, a.runId, reservedNano);
+    } else {
+      await markUnknown(db, a.runId);
+    }
+    throw e;
+  }
+  const u = res.usage;
+  const inTok = u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+  const costNano = inTok * price.in + u.output_tokens * price.out;
+  await settle(db, a.runId, reservedNano, costNano, { input: inTok, output: u.output_tokens, stop: res.stop_reason, requestId: res._request_id ?? null });
+
+  const base = { runId: a.runId, costNano };
+  if (res.stop_reason === "refusal") return { ok: false, reason: "refusal", ...base };
+  if (res.stop_reason === "max_tokens") return { ok: false, reason: "truncated", ...base };
+  if (res.parsed_output == null) return { ok: false, reason: "malformed", ...base };
+  return { ok: true, data: res.parsed_output as z.infer<S>, model: a.model, promptVersion: a.promptVersion, ...base };
+}
