@@ -1,0 +1,155 @@
+// Releases, shareable reports, runs and activity, 404.
+import { useEffect, useState, type ReactNode } from "react";
+import type { Verdict } from "../shared/verdict";
+import { ApiError, api, fmtDay, fmtStamp, newKey, useApi, usd, type Loaded, type Release } from "./api";
+import { Link, navigate, useApp } from "./main";
+
+function Page<T>({ title, lede, q, empty, children }: { title: string; lede: ReactNode; q: Loaded<T>; empty?: (d: T) => boolean; children: (d: T) => ReactNode }) {
+  return <div className="wrap page">
+    <h1 tabIndex={-1}>{title}</h1>
+    <p className="lede">{lede}</p>
+    {q.loading && !q.data ? <p className="state" aria-busy="true">Loading</p>
+      : q.error && !q.data ? <div className="state" role="alert"><p>{q.error.message}</p><button className="btn" onClick={() => void q.reload()}>Try again</button></div>
+      : q.data && empty?.(q.data) ? <div className="state"><p>No run has been imported into this workspace yet.</p><Link className="btn" to="/activity">How to import a run</Link></div>
+      : q.data ? children(q.data) : null}
+  </div>;
+}
+const VERDICT: Record<string, [string, string]> = { pass: ["✓", "pass"], flaky: ["↻", "flaky pass"], fail: ["✕", "fail"], incomplete: ["○", "incomplete"] };
+const V = ({ v }: { v: string }) => <span className={`st ${v === "incomplete" ? "skip" : v}`}>{VERDICT[v]?.[0]} {VERDICT[v]?.[1].toUpperCase()}</span>;
+
+/* ---------- releases ---------- */
+type Rel = Release & { run_count: number; profiles: { id: string; run_id: string; tally: { text: string; fail: number; skip: number; flaky: number } }[] };
+const verdictOf = (t: Rel["profiles"][number]["tally"]): Verdict => (t.fail || t.skip ? "fail" : t.flaky ? "flaky" : "pass");
+
+export function Releases() {
+  const q = useApi<{ releases: Rel[] }>("/api/releases");
+  const [pick, setPick] = useState<{ before: string; after: string } | null>(null);
+  const rels = q.data?.releases ?? [];
+  const before = pick?.before ?? rels.find((r) => r.decision === "approved")?.build_id ?? rels[rels.length - 1]?.build_id ?? "";
+  const after = pick?.after ?? rels.find((r) => r.build_id !== before)?.build_id ?? "";
+  return <Page title="Releases" lede="Every build that has at least one signed, imported run. Results are the runner's; decisions are a named person's." q={q} empty={(d) => !d.releases.length}>{() => <>
+    <form className="pickf" onSubmit={(e) => { e.preventDefault(); if (before && after && before !== after) navigate(`/compare?before=${before}&after=${after}`); }}>
+      <label>Before (baseline) <select value={before} onChange={(e) => setPick({ before: e.target.value, after })}>{rels.map((r) => <option key={r.build_id} value={r.build_id}>#{r.build_id} {r.commit_sha}</option>)}</select></label>
+      <label>After (awaiting decision) <select value={after} onChange={(e) => setPick({ before, after: e.target.value })}>{rels.map((r) => <option key={r.build_id} value={r.build_id}>#{r.build_id} {r.commit_sha}</option>)}</select></label>
+      <button className="btn solid" aria-disabled={before === after || !after}>Compare these builds</button>
+      {before === after && <p className="why">Choose two different builds.</p>}
+    </form>
+    <ul className="rels">{rels.map((r) => <li key={r.build_id}>
+      <div><h2>Build #{r.build_id} <code>{r.commit_sha}</code></h2><p>{r.message}</p><p className="meta">{r.committed_on} · {r.author_name} · {r.run_count} imported {r.run_count === 1 ? "run" : "runs"}</p></div>
+      <dl>{r.profiles.map((p) => <div key={p.id}><dt>{p.id}</dt><dd><V v={verdictOf(p.tally)} /> {p.tally.text}</dd></div>)}</dl>
+      <p className="decd">{r.decision ? <><b>{r.decision === "approved" ? "Approved" : "Held"}</b> by {r.decided_name}, {fmtDay(r.decided_at)}</> : "No decision recorded"}</p>
+    </li>)}</ul>
+  </>}</Page>;
+}
+
+/* ---------- shareable sanitized reports ---------- */
+type Rep = { id: string; before_build_id: string; after_build_id: string; created_at: string; expires_at: string; revoked_at: string | null; state: "active" | "expired" | "revoked"; path: string; runner_verdict: string; decision: { state: string; by_name: string } | null };
+
+export function Reports({ url }: { url: URL }) {
+  const { canEdit, readOnlyWhy, say } = useApp();
+  const q = useApi<{ reports: Rep[] }>("/api/reports");
+  const rels = useApi<{ releases: Rel[] }>("/api/releases").data?.releases ?? [];
+  const [before, setBefore] = useState(url.searchParams.get("before") ?? "");
+  const [after, setAfter] = useState(url.searchParams.get("after") ?? "");
+  const [days, setDays] = useState(7);
+  const [msg, setMsg] = useState<{ text: string; bad: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (rels.length && !before) { setBefore(rels[rels.length - 1]!.build_id); setAfter(rels[0]!.build_id); } }, [rels, before]);
+  const why = readOnlyWhy ?? (before === after ? "Choose two different builds." : null);
+  const tell = (text: string, bad = false) => { setMsg({ text, bad }); say(text); };
+  const create = async () => {
+    if (why || busy) return;
+    setBusy(true);
+    try { await api("/api/reports", "POST", { idempotency_key: newKey(), before, after, expires_in_days: days }); tell(`Report link created for build ${after}. It expires in ${days} ${days === 1 ? "day" : "days"}.`); await q.reload(); }
+    catch (e) { tell((e as ApiError).message, true); }
+    setBusy(false);
+  };
+  const revoke = async (r: Rep) => { try { await api(`/api/reports/${r.id}/revoke`, "POST", {}); tell("Link revoked. It no longer opens."); await q.reload(); } catch (e) { tell((e as ApiError).message, true); } };
+  const copy = async (r: Rep) => { try { await navigator.clipboard.writeText(location.origin + r.path); tell("Link copied."); } catch { tell("Copy is not available in this browser. Open the link and copy its address.", true); } };
+  return <Page title="Release reports" lede="A report is a sanitized snapshot for someone outside the team: the decision and who made it, what the runner measured, and the frames that matter. No console or network detail, no addresses, no emails." q={q}>{(d) => <>
+    <form className="pickf" onSubmit={(e) => { e.preventDefault(); void create(); }}>
+      <label>Before <select value={before} onChange={(e) => setBefore(e.target.value)}>{rels.map((r) => <option key={r.build_id} value={r.build_id}>#{r.build_id} {r.commit_sha}</option>)}</select></label>
+      <label>After <select value={after} onChange={(e) => setAfter(e.target.value)}>{rels.map((r) => <option key={r.build_id} value={r.build_id}>#{r.build_id} {r.commit_sha}</option>)}</select></label>
+      <label>Link expires in <select value={days} onChange={(e) => setDays(Number(e.target.value))}><option value={1}>1 day</option><option value={7}>7 days</option><option value={30}>30 days</option></select></label>
+      <button className="btn solid" aria-disabled={!!why || busy}>{busy ? "Creating" : "Create report link"}</button>
+      {why && <p className="why">{why}</p>}
+    </form>
+    {msg && <p className={msg.bad ? "jerr" : "okmsg"} role={msg.bad ? "alert" : undefined}>{msg.text}</p>}
+    {!d.reports.length ? <p className="state">No report has been shared from this workspace yet. A report freezes what is known now; later changes do not alter it.</p>
+      : <ul className="rels reps">{d.reports.map((r) => <li key={r.id} data-report={r.id} data-state={r.state}>
+        <div><h2>Build #{r.after_build_id} compared with #{r.before_build_id}</h2>
+          <p className="meta">created {fmtStamp(r.created_at)} · {r.state === "active" ? `expires ${fmtStamp(r.expires_at)}` : r.state === "revoked" ? `revoked ${fmtStamp(r.revoked_at!)}` : `expired ${fmtStamp(r.expires_at)}`}</p>
+          <p><V v={r.runner_verdict} /> {r.decision ? `${r.decision.state === "approved" ? "Approved" : "Held"} by ${r.decision.by_name}` : "No decision when it was made"}</p></div>
+        <div className="acts">
+          {r.state === "active" ? <a className="btn" href={r.path} target="_blank" rel="noopener">Open report</a> : <span className="st skip">{r.state.toUpperCase()}</span>}
+          {r.state === "active" && <button className="btn" onClick={() => void copy(r)}>Copy link</button>}
+          <a className="btn" href={`/api/reports/${r.id}/export.zip`} download>Download folder (.zip)</a>
+          {r.state === "active" && <button className="btn" aria-disabled={!canEdit} onClick={() => { if (canEdit) void revoke(r); }}>Revoke link</button>}
+        </div>
+      </li>)}</ul>}
+  </>}</Page>;
+}
+
+/* ---------- runs, journey, runner, usage, audit ---------- */
+type Act = {
+  journey: { id: string; name: string; version: number; sha256: string; reviewed_by: string; reviewed_on: string; steps: { n: number; name: string; action: string; assertion: string }[] } | null;
+  allowed_targets: { origin: string; kind: string }[];
+  runs: { run_id: string; build_id: string; commit_sha: string; profile_id: string; browser: string; fixture_version: string; started_at: string; imported_at: string; tally: string; verdict: string; attempts: number; bundle_sha256: string }[];
+  audit: { id: number; at: string; action: string; subject: string; actor_name: string }[];
+  jobs: { id: string; kind: string; status: string; mode: string; error: string | null; created_at: string }[];
+  calls: { runs: number; settled_nano: number }; budget: { cap_nano: number; settled_nano: number; reserved_nano: number; kill: number } | null; budget_visible: boolean;
+  analysis_mode: string; key_configured: boolean; imports_enabled: boolean;
+};
+
+export function Activity() {
+  const q = useApi<Act>("/api/activity");
+  return <Page title="Runs and activity" lede="What the runner is allowed to do, what it imported, and what happened in this workspace." q={q}>{(d) => <>
+    <section className="band two">
+      <div>
+        <h2>Imported runs</h2>
+        {!d.runs.length ? <p className="state">No run has been imported yet.</p> : <div className="scroll"><table>
+          <thead><tr><th>Run</th><th>Build</th><th>Profile</th><th>Runner result</th><th>Attempts kept</th><th>Imported</th></tr></thead>
+          <tbody>{d.runs.map((r) => <tr key={r.run_id}><td>{r.run_id}</td><td>#{r.build_id} {r.commit_sha}</td><td>{r.profile_id}<br />{r.browser}</td><td><V v={r.verdict} /> {r.tally}</td><td>{r.attempts}</td><td>{fmtStamp(r.imported_at)}<br /><span className="dim">sha256 {r.bundle_sha256.slice(0, 12)}</span></td></tr>)}</tbody>
+        </table></div>}
+        <p className="note">Runs are immutable. A rerun is a new run ID; the same run ID imported twice is stored once.</p>
+      </div>
+      <div>
+        <h2>Runner boundary</h2>
+        <dl className="manifest">
+          <dt>allowed targets</dt><dd>{d.allowed_targets.map((t) => `${t.origin} (${t.kind})`).join("; ")}</dd>
+          <dt>signed import</dt><dd>{d.imports_enabled ? "on: POST /api/imports verifies an HMAC-SHA256 signature with the server secret" : "off: no IMPORT_SECRET is set on this server"}</dd>
+          <dt>run it locally</dt><dd>npm run runner -- --build 2305 --profile phone-390</dd>
+          <dt>and import</dt><dd>npm run runner -- --build 2305 --import local --workspace &lt;workspace id&gt;</dd>
+          <dt>never accepted</dt><dd>a URL, script or command from an issue, a request body or model text</dd>
+        </dl>
+      </div>
+    </section>
+    {d.journey && <section className="band">
+      <h2>Reviewed journey: {d.journey.name}</h2>
+      <p className="meta">{d.journey.id} · version {d.journey.version} · reviewed by {d.journey.reviewed_by} on {d.journey.reviewed_on} · source sha256 {d.journey.sha256.slice(0, 12)}</p>
+      <div className="scroll"><table><thead><tr><th>Step</th><th>Action</th><th>Assertion</th></tr></thead>
+        <tbody>{d.journey.steps.map((s) => <tr key={s.n}><td className="nm">{String(s.n).padStart(2, "0")} {s.name}</td><td>{s.action}</td><td>{s.assertion}</td></tr>)}</tbody></table></div>
+      <p className="note">Read only here. A journey changes through a reviewed commit to <code>runner/journeys/</code>, which changes the hash every run records.</p>
+    </section>}
+    <section className="band two">
+      <div>
+        <h2>Activity log</h2>
+        <div className="scroll"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Subject</th></tr></thead>
+          <tbody>{d.audit.map((a) => <tr key={a.id}><td>{fmtStamp(a.at)}</td><td className="nm">{a.actor_name}</td><td>{a.action}</td><td>{a.subject}</td></tr>)}</tbody></table></div>
+      </div>
+      <div>
+        <h2>AI explanation usage</h2>
+        <dl className="manifest">
+          <dt>mode</dt><dd>{d.analysis_mode === "live" ? "live" : "recorded examples only"}{d.key_configured ? "" : " (no API key on this server)"}</dd>
+          <dt>explanation jobs</dt><dd>{d.jobs.filter((j) => j.kind === "explain").length} ({d.jobs.filter((j) => j.kind === "explain" && j.status === "failed").length} failed or rejected)</dd>
+          <dt>metered calls</dt><dd>{d.calls.runs}, {usd(d.calls.settled_nano)} settled for this workspace</dd>
+          <dt>product budget</dt><dd>{d.budget ? `${usd(d.budget.settled_nano)} settled, ${usd(d.budget.reserved_nano)} reserved, cap ${usd(d.budget.cap_nano)}${d.budget.kill ? ", kill switch on" : ""}` : "visible to a workspace owner only"}</dd>
+        </dl>
+      </div>
+    </section>
+  </>}</Page>;
+}
+
+export function NotFound() {
+  return <div className="wrap page"><h1 tabIndex={-1}>Page not found</h1><p className="lede">Nothing lives at this address.</p><p><Link className="btn" to="/">Back to the overview</Link></p></div>;
+}
