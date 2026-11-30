@@ -259,9 +259,19 @@ test("phone: static frame list, one-hand stepper, explanation sheet with focus r
   await open(page);
   await expect(page.locator("#strip")).toBeHidden();
   await expect(page.locator("#compare")).toHaveCount(0);
-  await expect(page.locator("#list .row")).toHaveCount(8);
+  // The failing step leads: the six passing steps before it are folded into one row, and step 07 is in the first screen.
+  await expect(page.locator("#list .row")).toHaveCount(3);
+  await expect(page.locator("#list .row.fold")).toContainText("6 steps passed");
   await expect(page.locator("#list .row.sel")).toContainText("07 Review and pay");
   await expect(page.locator("#list .row.sel .rb")).toContainText("intercepts pointer events");
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+  const head = (await page.locator("#list .row.sel .rh").boundingBox())!;
+  expect(head.y + head.height).toBeLessThan(844 - 65);   // above the fixed stepper
+  const shotB = (await page.locator("#list .row.sel figure.side-B .shot").boundingBox())!;
+  expect(shotB.y).toBeLessThan(844 - 65);
+  await page.locator("#list .row.fold .rh").click();
+  await expect(page.locator("#list .row")).toHaveCount(8);
+  await expect(page.locator("#list .row.fold")).toHaveCount(0);
   await expect(page.locator(".stepper output")).toContainText("07 / 08");
   await expect(page.locator(".stepper output")).toContainText("fail");
   await page.getByRole("button", { name: "Next step" }).click();
@@ -288,7 +298,7 @@ test("phone: static frame list, one-hand stepper, explanation sheet with focus r
   await expect(page.locator('#list [data-id="2304-P-07.asr"]')).toBeFocused();
   for (const w of [390, 360]) {
     await page.setViewportSize({ width: w, height: 800 });
-    for (const path of ["/", "/compare?before=2291&after=2304&vp=d&step=5", "/releases", "/reports", "/activity"]) {
+    for (const path of ["/", "/compare?before=2291&after=2304&vp=d&step=5", "/releases", "/reports", "/activity", "/pricing"]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${path} at ${w}`).toBeLessThanOrEqual(0);
@@ -361,6 +371,7 @@ test("axe: landing, comparison (phone and desktop profiles), frame list, release
   const href = (await page.getByRole("link", { name: "Open report" }).getAttribute("href"))!;
   await page.goto("/activity"); await expect(page.getByRole("heading", { name: "Imported runs" })).toBeVisible(); await scan("runs");
   await page.goto(href); await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); await scan("public report");
+  await page.goto("/pricing"); await expect(page.getByRole("heading", { level: 1, name: "Pricing" })).toBeVisible(); await scan("pricing");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/compare?before=2291&after=2304&vp=p&step=7");
   await expect(page.locator("#list .row.sel .rb")).toBeVisible();
@@ -400,4 +411,65 @@ test("the real runner runs the fixed build against the fixture app and its signe
   expect(refused).toContain("refused: unsupported argument: --target https://example.com");
   try { execFileSync(process.execPath, ["runner/run.ts", "--target", "production", "--build", "2305"], { encoding: "utf8", stdio: "pipe" }); refused = ""; } catch (e) { refused = String((e as { stderr: string }).stderr); }
   expect(refused).toContain('refused: target "production" is not on the allow-list');
+});
+
+test("frames: the selected pair is painted in every compare mode on both profiles, and every strip thumbnail in view is loaded", async ({ page }) => {
+  await open(page);
+  // Loaded means fetched and decodable now, not merely requested: img.decode() rejects for a broken image and waits for a pending one.
+  const painted = (sel: string) => page.locator(sel).evaluateAll((imgs) => Promise.all(imgs.map(async (i) => {
+    const img = i as HTMLImageElement, r = img.getBoundingClientRect();
+    await img.decode().catch(() => undefined);
+    return { src: img.getAttribute("src"), ok: img.complete && img.naturalWidth > 0 && r.width > 0 && r.height > 0, lazy: img.loading === "lazy" };
+  })));
+  for (const [vp, w] of [["Phone 390×844", 390], ["Desktop 1280×800", 1280]] as const) {
+    await page.getByRole("button", { name: new RegExp(`^${vp}`) }).click();
+    for (const step of [7, 5, 1]) {
+      await page.locator("#strip .cell").nth(step - 1).click();
+      for (const mode of ["2-up", "Swipe", "Onion skin"]) {
+        await page.getByRole("button", { name: mode, exact: true }).click();
+        const stage = await painted("#stage .frames img");
+        expect(stage, `${vp} step ${step} ${mode}`).toHaveLength(2);
+        for (const s of stage) expect(s, `${vp} step ${step} ${mode}`).toMatchObject({ ok: true, lazy: false });
+        expect(await page.locator("#stage .frames img").first().evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(w);
+      }
+    }
+    const thumbs = await painted("#strip img");
+    expect(thumbs.length, vp).toBe(vp.startsWith("Phone") ? 15 : 16);   // 2304-P-08 was never captured
+    for (const t of thumbs) expect(t, `${vp} strip`).toMatchObject({ ok: true, lazy: false });
+    // Reserved space: a thumbnail box has its size before and after its image arrives.
+    for (const b of await page.locator("#strip .shot").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) expect(b).toBeGreaterThan(40);
+  }
+});
+
+test("pricing is labeled as a hypothesis and the pilot-interest form needs consent, stores the request and reads nothing back", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Pricing", exact: true }).click();
+  await expect(page).toHaveURL(/\/pricing$/);
+  await expect(page.locator(".page > .lede")).toContainText("A price hypothesis, not an offer. ChangeProof is not on sale");
+  await expect(page.locator(".plans li")).toHaveText([/Hypothesis · team\$79 per month, per team/, /Hypothesis · agency\$199 per month/]);
+  const send = page.getByRole("button", { name: "Register pilot interest" });
+  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await send.click({ force: true });   // a blocked press explains itself
+  await expect(page.locator("#pi-msg")).toHaveText("Enter an email address.");
+  await page.getByLabel("Work email").fill("not-an-address");
+  await send.click({ force: true });
+  await expect(page.locator("#pi-msg")).toHaveText("Tick the consent box so your details may be stored.");
+  await page.getByRole("checkbox").check();
+  const refused = page.waitForResponse((r) => r.url().endsWith("/api/pilot-interest"));
+  await send.click();
+  expect((await refused).status()).toBe(400);
+  await expect(page.locator("#pi-msg")).toHaveText("That does not look like an email address. Nothing was stored.");
+  await expect(page.getByLabel("Work email")).toHaveValue("not-an-address");   // the draft is kept
+  await page.getByLabel("Work email").fill("release.lead@studio.example");
+  await page.getByLabel("Which plan fits").selectOption("agency");
+  await page.getByLabel(/What would you check/).fill("Checkout on phones before every Friday release");
+  const stored = page.waitForResponse((r) => r.url().endsWith("/api/pilot-interest"));
+  await send.click();
+  expect((await stored).status()).toBe(201);
+  await expect(page.locator("#pi-msg")).toContainText("Your interest is recorded and kept private.");
+  await expect(page.getByLabel("Work email")).toHaveValue("");
+  expect((await page.request.get("/api/pilot-interest")).status()).toBe(404);   // there is no read route, with or without a session
+  await page.request.post("/api/demo/start", { data: { role: "owner" } });
+  expect((await page.request.get("/api/pilot-interest")).status()).toBe(404);
+  expect(await (await page.request.get("/api/activity")).text()).not.toContain("studio.example");
 });
