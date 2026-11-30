@@ -36,3 +36,13 @@ describe("runner limits", () => {
     expect(cleanError(e)).toBe('page.click: Timeout 2000ms exceeded. <div class="promo-bar">…</div> intercepts pointer events');
   });
 });
+
+describe("only a reviewed journey runs", () => {
+  it("the committed journey source matches its review record", async () => {
+    const { createHash } = await import("node:crypto");
+    const reviews = JSON.parse(readFileSync(new URL("./journeys/reviews.json", import.meta.url), "utf8"));
+    const r = reviews["guest-checkout-1-item-card"];
+    expect(createHash("sha256").update(readFileSync(new URL(`../${r.file}`, import.meta.url))).digest("hex")).toBe(r.sha256);
+    expect(r.reviewed_commit).toMatch(/^[0-9a-f]{7,40}$/);
+  });
+});

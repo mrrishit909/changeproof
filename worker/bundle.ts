@@ -2,7 +2,7 @@
 // its target is on the allow-list and its run ID is new. This is the only writer of the runs table.
 import { z } from "zod";
 import { redactText } from "../shared/redact.ts";
-import { stepId, type Bundle } from "../shared/verdict.ts";
+import { attemptFrameId, stepId, type Bundle, type Frame } from "../shared/verdict.ts";
 import type { d1 } from "./lib";
 
 type Sql = ReturnType<typeof d1>;
@@ -15,14 +15,15 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const px = z.number().int().min(0).max(10_000);
 
 // Strict objects throughout: a bundle that carries a field this schema does not name (a "status", say) is refused.
+const FrameSchema = z.strictObject({ id: text(40), sha256: z.string().regex(/^[0-9a-f]{64}$/), bytes: z.number().int().min(1).max(MAX_FRAME_BYTES), data: z.string().max(280_000).optional() });
 const StepSchema = z.strictObject({
   n: z.number().int().min(1).max(40), name: text(80).min(1), short: text(16).min(1),
   action: z.strictObject({ text: text(200), ms: z.number().int().min(0).nullable() }),
   assertion: z.strictObject({ text: text(200).min(1) }),
-  attempts: z.array(z.strictObject({ n: z.number().int().min(1).max(10), result: z.enum(["pass", "fail"]), error: text(400).nullable(), ms: z.number().int().min(0), at: iso })).max(10),
+  attempts: z.array(z.strictObject({ n: z.number().int().min(1).max(10), result: z.enum(["pass", "fail"]), error: text(400).nullable(), ms: z.number().int().min(0), at: iso, frame: FrameSchema.nullable().optional() })).max(10),
   console: z.array(z.strictObject({ level: text(12), text: text(300) })).max(20),
   network: z.array(z.strictObject({ method: text(8), path: text(160), status: z.number().int().min(100).max(599).nullable(), ms: z.number().int().min(0).nullable() })).max(30),
-  frame: z.strictObject({ id: text(40), sha256: z.string().regex(/^[0-9a-f]{64}$/), bytes: z.number().int().min(1).max(MAX_FRAME_BYTES), data: z.string().max(280_000).optional() }).nullable(),
+  frame: FrameSchema.nullable(),
   marks: z.array(z.strictObject({ kind: z.enum(["target", "intercept"]), label: text(80), x: px, y: px, w: px, h: px })).max(4),
 });
 export const BundleSchema = z.strictObject({
@@ -85,17 +86,21 @@ export async function importBundle(db: Sql, ws: string, raw: string, signatureHe
     if (redactText(t, 1000) !== t) throw new ImportRefused(422, "contains_secret", `Step ${s.n} carries text that looks like a credential, a card number or an email address. Redact it in the runner.`);
 
   const blobs: { id: string; sha256: string; bytes: number; data: string }[] = [];
+  const bare = (f: Frame) => ({ id: f.id, sha256: f.sha256, bytes: f.bytes });
   for (const s of b.steps) {
-    if (!s.frame) continue;
-    if (s.frame.id !== stepId(b, s.n)) throw new ImportRefused(400, "malformed", `Frame ID ${s.frame.id} does not belong to step ${s.n} of this run.`);
-    if (s.frame.data === undefined) continue;
-    const bytes = base64Bytes(s.frame.data);
-    if (!bytes || bytes.length !== s.frame.bytes || bytes.length > MAX_FRAME_BYTES || !PNG.every((v, i) => bytes[i] === v)) throw new ImportRefused(400, "bad_frame", `Frame ${s.frame.id} is not a PNG of the stated size (limit ${MAX_FRAME_BYTES} bytes).`);
-    if ((await sha256Bytes(bytes)) !== s.frame.sha256) throw new ImportRefused(400, "bad_frame", `Frame ${s.frame.id} does not match its SHA-256.`);
-    blobs.push({ id: s.frame.id, sha256: s.frame.sha256, bytes: bytes.length, data: s.frame.data });
+    const owned: [Frame | null | undefined, string][] = [[s.frame, stepId(b, s.n)], ...s.attempts.map((a): [Frame | null | undefined, string] => [a.frame, attemptFrameId(b, s.n, a.n)])];
+    for (const [f, want] of owned) {
+      if (!f) continue;
+      if (f.id !== want) throw new ImportRefused(400, "malformed", `Frame ID ${f.id} does not belong to step ${s.n} of this run.`);
+      if (f.data === undefined) continue;
+      const bytes = base64Bytes(f.data);
+      if (!bytes || bytes.length !== f.bytes || bytes.length > MAX_FRAME_BYTES || !PNG.every((v, i) => bytes[i] === v)) throw new ImportRefused(400, "bad_frame", `Frame ${f.id} is not a PNG of the stated size (limit ${MAX_FRAME_BYTES} bytes).`);
+      if ((await sha256Bytes(bytes)) !== f.sha256) throw new ImportRefused(400, "bad_frame", `Frame ${f.id} does not match its SHA-256.`);
+      blobs.push({ id: f.id, sha256: f.sha256, bytes: bytes.length, data: f.data });
+    }
   }
   // What is stored is the bundle without pixels. Its hash identifies the results for dedupe.
-  const stored = JSON.stringify({ ...b, steps: b.steps.map((s) => (s.frame ? { ...s, frame: { id: s.frame.id, sha256: s.frame.sha256, bytes: s.frame.bytes } } : s)) });
+  const stored = JSON.stringify({ ...b, steps: b.steps.map((s) => ({ ...s, frame: s.frame ? bare(s.frame) : null, attempts: s.attempts.map((a) => ({ ...a, frame: a.frame ? bare(a.frame) : null })) })) });
   const storedSha = hex(await crypto.subtle.digest("SHA-256", enc.encode(stored)));
 
   const had = await db.first<{ bundle_sha256: string }>("SELECT bundle_sha256 FROM runs WHERE workspace_id = ? AND run_id = ?", ws, b.run_id);

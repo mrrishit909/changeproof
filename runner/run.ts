@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chromium, type Browser } from "playwright";
 import { DEMO_IMPORT_KEY } from "../shared/demo-key.ts";
-import { pad, stepId, stepStatus, tally, type Bundle, type Mark, type Step } from "../shared/verdict.ts";
+import { allFrames, attemptFrameId, pad, stepId, stepStatus, tally, type Bundle, type Frame, type Mark, type Step } from "../shared/verdict.ts";
 import { journey, type Ctx } from "./journeys/guest-checkout.ts";
 import { PROFILES, RunnerRefusal, cleanError, parseArgs, pool, redactPath, redactText, resolveTarget, sameOrigin, signBody, type Config, type ProfileId } from "./lib.ts";
 
@@ -21,7 +21,13 @@ const read = (p: string) => readFileSync(new URL(p, root), "utf8");
 const config = JSON.parse(read("runner/config.json")) as Config;
 const builds = JSON.parse(read("fixture-app/builds.json")) as { fixture_version: string; builds: Record<string, Omit<Bundle["build"], "id">> };
 const journeySha = createHash("sha256").update(read("runner/journeys/guest-checkout.ts")).digest("hex");
-const RUNNER_VERSION = "1.0.0";
+const RUNNER_VERSION = "1.1.0";
+// Only a reviewed journey runs: its source hash must match the review record committed beside it.
+const reviews = JSON.parse(read("runner/journeys/reviews.json")) as Record<string, { sha256: string; version: number; reviewed_commit: string }>;
+function assertReviewed() {
+  const r = Object.prototype.hasOwnProperty.call(reviews, journey.id) ? reviews[journey.id] : undefined;
+  if (!r || r.sha256 !== journeySha || r.version !== journey.version) throw new RunnerRefusal(`journey ${journey.id} does not match its review record in runner/journeys/reviews.json; it has not been reviewed in this form`);
+}
 
 type Job = { build: string; profile: ProfileId; runId: string };
 type Result = { bundle: Bundle; frames: Map<string, Buffer> };
@@ -65,6 +71,12 @@ async function runOne(browser: Browser, target: { key: string; origin: string; k
   const started_at = new Date().toISOString();
   const bundleHead = { build: meta, profile: { id: p.id } };
 
+  const snap = async (id: string): Promise<Frame | null> => {
+    const png = await page.screenshot({ type: "png", scale: "css", animations: "disabled", mask: [page.locator("[data-sensitive]")], maskColor: "#8A8F96" });
+    if (png.length > config.max_frame_bytes) { cur.console.push({ level: "runner", text: `frame ${id} not kept: ${png.length} bytes is over the ${config.max_frame_bytes} byte limit` }); return null; }
+    frames.set(id, png);
+    return { id, sha256: createHash("sha256").update(png).digest("hex"), bytes: png.length };
+  };
   for (const [i, def] of journey.steps.entries()) {
     const step = (cur = steps[i]!);
     let op = 0, actionMs = 0;
@@ -74,18 +86,19 @@ async function runOne(browser: Browser, target: { key: string; origin: string; k
         // Operations that already succeeded are not repeated: a retry resumes where the last attempt stopped.
         while (op < def.ops.length) { const a0 = Date.now(); try { await def.ops[op]!(page, ctx); } finally { actionMs += Date.now() - a0; } op++; }
         await def.check(page, ctx);
-        step.attempts.push({ n, result: "pass", error: null, ms: Date.now() - t0, at });
+        const ms = Date.now() - t0;
+        step.attempts.push({ n, result: "pass", error: null, ms, at, frame: n > 1 ? await snap(attemptFrameId(bundleHead, step.n, n)) : null });   // a pass after a failure gets its own frame too
         break;
       } catch (e) {
-        step.attempts.push({ n, result: "fail", error: cleanError(e), ms: Date.now() - t0, at });   // every attempt is kept
+        // Every attempt is kept, with the screen as it stood when the attempt gave up.
+        const ms = Date.now() - t0, error = cleanError(e);
+        step.attempts.push({ n, result: "fail", error, ms, at, frame: await snap(attemptFrameId(bundleHead, step.n, n)) });
       }
     }
     step.action.ms = actionMs;
     if (def.mark) step.marks = await measure(page, def.mark, p.width, p.height);
     const id = stepId(bundleHead, step.n);
-    const png = await page.screenshot({ type: "png", scale: "css", animations: "disabled", mask: [page.locator("[data-sensitive]")], maskColor: "#8A8F96" });
-    if (png.length <= config.max_frame_bytes) { frames.set(id, png); step.frame = { id, sha256: createHash("sha256").update(png).digest("hex"), bytes: png.length }; }
-    else step.console.push({ level: "runner", text: `frame not kept: ${png.length} bytes is over the ${config.max_frame_bytes} byte limit` });
+    step.frame = await snap(id);
     if (stepStatus(step.attempts) === "fail") break;   // later steps stay "not reached": no attempts, no frame
   }
   const browserVersion = browser.version();
@@ -135,6 +148,7 @@ const line = (b: Bundle) => `${b.run_id}  build ${b.build.id} ${b.profile.id}: $
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  assertReviewed();
   const target = resolveTarget(config, args.evidenceSet ? "fixture" : args.target);
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
   const profiles = (args.profile === "all" ? Object.keys(PROFILES) : [args.profile]) as ProfileId[];
@@ -174,7 +188,7 @@ async function main() {
     const bytes = results.reduce((n, r) => n + [...r.frames.values()].reduce((m, f) => m + f.length, 0), 0);
     writeFileSync(new URL("fixtures/evidence.json", root), JSON.stringify({
       note: "Real output of runner/run.ts --evidence-set against the owned fixture app. Each body is the exact signed text; frames are in public/evidence/. Signed with the public demo key in shared/demo-key.ts, which only the demo seed accepts.",
-      generated_at: new Date().toISOString(), frame_count: results.reduce((n, r) => n + r.frames.size, 0), frame_bytes: bytes, runs }, null, 1) + "\n");
+      generated_at: new Date().toISOString(), frame_count: results.reduce((n, r) => n + allFrames(r.bundle).length, 0), frame_bytes: bytes, runs }, null, 1) + "\n");
     for (const r of results) console.log(line(r.bundle));
     console.log(`evidence set: ${results.length} runs, ${results.reduce((n, r) => n + r.frames.size, 0)} frames, ${bytes} bytes of PNG`);
     return;
@@ -186,7 +200,8 @@ async function main() {
     for (const [id, png] of frames) writeFileSync(new URL(`${id}.png`, dir), png);
     const secret = importTo?.secret ?? process.env.CHANGEPROOF_IMPORT_SECRET;
     // Frames travel inside the signed body so the signature covers the pixels as well as the results.
-    const body = JSON.stringify({ ...bundle, steps: bundle.steps.map((s) => (s.frame ? { ...s, frame: { ...s.frame, data: frames.get(s.frame.id)!.toString("base64") } } : s)) });
+    const inline = (f: Frame | null | undefined) => (f ? { ...f, data: frames.get(f.id)!.toString("base64") } : f);
+    const body = JSON.stringify({ ...bundle, steps: bundle.steps.map((s) => ({ ...s, frame: inline(s.frame) ?? null, attempts: s.attempts.map((a) => ({ ...a, frame: inline(a.frame) ?? null })) })) });
     writeFileSync(new URL("bundle.json", dir), body);
     if (secret) writeFileSync(new URL("signature.txt", dir), `sha256=${signBody(body, secret)}\n`);
     else console.log("  not signed: no import secret is set, so this bundle cannot be imported");
