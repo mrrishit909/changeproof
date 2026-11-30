@@ -1,0 +1,13 @@
+# Prompt to recreate the ChangeProof walkthrough as a Claude.ai Artifact
+
+`standalone.html` in this folder is the reference: one file, no network requests, no secrets. The prompt below asks for the same interaction. No Artifact has been created from it yet.
+
+---
+
+Build a single-file interactive HTML artifact titled "ChangeProof walkthrough: is this build safe to sign off?". No external requests, no fonts or libraries from a CDN, no storage. Dark theme: ground #16181B, raised surface #262A2F, text #ECEEF0, secondary text #A3A9B1, "before" blue #6FA8E8 (always a square tag "A"), "after" orange #F0934A (always a round tag "B"), failure #FF8A7A (always with a cross and the word). System sans for prose, system monospace for IDs and runner output.
+
+Synthetic data, clearly labeled as synthetic: a fictional shop "Fernhill Supply" with a three-step phone checkout journey (01 Enter test card, 02 Review and pay, 03 See order confirmation) run on three builds. Build 2291 (before): 3 of 3 pass. Build 2304 (after): step 02 fails because a promo bar fixed to the bottom of the screen covers the Pay button, all 3 attempts kept, and step 03 is not reached. Build 2305 (fixed): 3 of 3 pass with the promo bar moved above the header.
+
+Layout: a headline asking whether the after build is safe to sign off; a row of three step buttons showing "A pass, B fail" style results; a swipe comparison of two drawn SVG phone frames (A clipped on the left, B on the right) with a native range input as the divider so arrow keys work; then three separate boxes. Box 1, solid border, monospace, "Runner result: fact": tallies, the failed assertion ID 2304-P-02.asr, the runner's error text naming div.promo-bar. Box 2, dashed border, prose, "AI explanation: interpretation", labeled "Recorded example, not a live analysis": observed failure, possible explanation, what is not established, next check, each with evidence IDs. Box 3, "Release decision (yours)": Approve, Record a hold, Rerun on fixed build 2305, Start over.
+
+Rules the code must enforce: the approve button is aria-disabled with the reason on screen while the after build has a failed assertion; nothing in the explanation text can change a result; choosing the rerun switches the after build to 2305, after which every step passes, the explanation box says there is nothing to explain, and approve works. Announce the decision in an aria-live region. Every control is keyboard operable with a visible focus outline, targets are at least 44 px tall, there is no animation, and the layout is one column under 720 px with no horizontal scrolling at 320 px. End with a note that the frames are drawings, the shop is fictional, and that in the product the frames are real captures from the team's own runner.

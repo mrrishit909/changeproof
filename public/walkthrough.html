@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChangeProof walkthrough: is this build safe to sign off?</title>
+<meta name="description" content="A self-guided walkthrough of ChangeProof's sign-off decision with synthetic data. No sign-in, no network calls.">
+<link rel="stylesheet" href="/walkthrough.css">
+</head>
+<body>
+<main>
+<p class="eyebrow">ChangeProof walkthrough · synthetic data · nothing here calls a server</p>
+<h1>Is build <code id="hB">2304</code> safe to sign off?</h1>
+<p class="lede">One checkout journey ran on the build you last signed off (A) and on the build waiting for a decision (B), at phone width. Step through it, move the divider, read what the runner measured, then decide.</p>
+
+<div class="steps" role="group" aria-label="Journey steps" id="steps"></div>
+
+<div class="grid">
+  <section aria-labelledby="cmpH">
+    <h2 id="cmpH">Step <span id="stepN"></span></h2>
+    <div class="cmp" id="cmp"><div class="lb" id="lb"></div><div class="la" id="la"></div><span class="cl clA"><b class="tag tA">A</b> before</span><span class="cl clB"><b class="tag tB">B</b> after</span><i class="bar" aria-hidden="true"></i></div>
+    <label for="pos">Divider: A before on the left, B after on the right</label>
+    <input type="range" id="pos" min="0" max="100" step="5" value="50">
+    <p class="hint">Arrow keys move the divider when it has focus. No drag is needed.</p>
+  </section>
+  <div class="rail">
+    <section class="fact" aria-labelledby="factH"><h2 id="factH">Runner result: fact</h2><div id="fact"></div></section>
+    <section class="ai" aria-labelledby="aiH"><h2 id="aiH">AI explanation: interpretation</h2><p class="rec">Recorded example, not a live analysis</p><div id="ai"></div></section>
+    <section class="dec" aria-labelledby="decH"><h2 id="decH">Release decision (yours)</h2>
+      <p id="why"></p>
+      <div class="acts"><button id="approve">Approve build</button><button id="hold">Record a hold</button><button id="rerun">Rerun on fixed build 2305</button><button id="reset">Start over</button></div>
+      <p id="out" role="status" aria-live="polite"></p>
+    </section>
+  </div>
+</div>
+<p class="foot">Fernhill Supply is a fictional shop and these frames are drawings, not screenshots. In the product the frames are real captures from your own runner, results arrive as a signed import, and only those results decide pass or fail. The explanation can be wrong; it can never change a result.</p>
+</main>
+<script src="/walkthrough.js"></script>
+</body>
+</html>
