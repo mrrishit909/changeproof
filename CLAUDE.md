@@ -13,6 +13,8 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 3) 
 - A report is an immutable sanitized snapshot behind a derived token (only its hash is stored), with expiry and revocation. One renderer (`reportHtml`) serves the link and the export folder.
 - Every query is scoped by the session's `workspace_id`. Reader role cannot mutate. Decisions and settings check `version` (409 on mismatch). Mutations write an audit event.
 - All text is untrusted: Zod on every body, 16 KB cap (3 MB for imports), React text rendering only, never `dangerouslySetInnerHTML`, CSP on static files, the app shell and the report.
+- `pilot_interest` is write-only from the web: one public POST that requires consent, and no route that reads it. Prices on `/pricing` are a hypothesis and say so.
+- Frames on screen at once (the selected pair, the strip) load eagerly and decode before paint; everything else is lazy. An e2e test checks they are painted in every mode.
 - Recorded output is always labeled "Recorded example, not a live analysis". A missing key, timeout, refusal, truncation, malformed or uncited answer ends a job as `failed`.
 
 ## Run

@@ -62,6 +62,6 @@ Acceptance cases by test name: "passing assertions stay passing when only cosmet
 - The model receives text and runner-measured geometry, not pixels.
 - One journey, one browser engine (Chromium) in the runner. Device profiles are emulated, not real devices.
 - Frames are PNG, at most 200 KB each. Imported frames are stored in D1 as base64.
-- No journey editor, pilot sign-in, pricing page or deployment yet.
+- No journey editor, pilot sign-in or deployment yet. `/pricing` states a price hypothesis (not on sale) and stores pilot interest, with consent, in a private table.
 
 Fonts: Barlow and IBM Plex Mono, self-hosted Latin subsets under the SIL Open Font License (`public/fonts/OFL.txt`).

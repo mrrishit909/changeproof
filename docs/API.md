@@ -13,6 +13,10 @@ Auth is a signed httpOnly `cp_session` cookie (SameSite=Lax), except where noted
 | `POST /api/demo/actor` `{ member_id }` | demo | Switch to another seeded member to try a role. |
 | `GET /api/session` | any | Workspace, member, members, `analysis_mode` (`recorded` or `live`), `recorded_label`. |
 
+## Pilot interest
+
+`POST /api/pilot-interest` `{ email, plan: "team" | "agency", note?, consent: true }`. Public, no session. 201 `{ stored: true }`; 400 without consent or with a malformed email; 503 `list_full` past 5,000 rows. Rows live in the private `pilot_interest` table (a row cannot exist without consent). No route of any kind reads the table back.
+
 ## Signed import (the runner's only way in)
 
 `POST /api/imports`. No cookie. Headers: `X-ChangeProof-Signature: sha256=<hex HMAC-SHA256 of the exact body with IMPORT_SECRET>`, `X-ChangeProof-Workspace: <id>`. Body: a `changeproof.bundle/1` document (schema in `worker/bundle.ts`, type in `shared/verdict.ts`).
