@@ -192,7 +192,7 @@ app.get("/api/frames/:run/:frame", async (c) => {
   const f = await s.db.first<{ data: string }>("SELECT data FROM frame_blobs WHERE workspace_id = ? AND run_id = ? AND frame_id = ?", s.ws, c.req.param("run"), c.req.param("frame"));
   const bytes = f && base64Bytes(f.data);
   if (!bytes) return fail(c, 404, "not_found", "No such frame in this workspace.");
-  return c.body(bytes as unknown as ArrayBuffer, 200, { "Content-Type": "image/png", "Cache-Control": "private, max-age=86400, immutable" });
+  return c.body(bytes as unknown as ArrayBuffer, 200, { "Content-Type": "image/webp", "Cache-Control": "private, max-age=86400, immutable" });
 });
 
 app.get("/api/activity", async (c) => {
@@ -397,7 +397,7 @@ async function frameBytes(c: C, db: Sql, ws: string, run: string, frame: string)
   if (!FRAME_PATH.test(run) || !FRAME_ID.test(frame)) return null;
   const blob = await db.first<{ data: string }>("SELECT data FROM frame_blobs WHERE workspace_id = ? AND run_id = ? AND frame_id = ?", ws, run, frame);
   if (blob) return base64Bytes(blob.data);
-  const res = await c.env.ASSETS.fetch(new URL(`/evidence/${run}/${frame}.png`, c.req.url));
+  const res = await c.env.ASSETS.fetch(new URL(`/evidence/${run}/${frame}.webp`, c.req.url));
   return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
 }
 const reportFrames = (r: Report) => r.profiles.flatMap((p) => p.key_frames.flatMap((k) => [k.a, k.b])).filter((f): f is NonNullable<typeof f> => !!f);
@@ -408,8 +408,8 @@ app.get("/api/reports/:id/export.zip", async (c) => {
   const row = await s.db.first<ReportRow>(`SELECT ${REPORT_COLS} FROM reports WHERE workspace_id = ? AND id = ?`, s.ws, c.req.param("id"));
   if (!row) return fail(c, 404, "not_found", "No such report in this workspace.");
   const snap = JSON.parse(row.snapshot) as Report, enc = new TextEncoder(), dir = `changeproof-report-${snap.after.build_id}`;
-  const files: { name: string; data: Uint8Array }[] = [{ name: `${dir}/index.html`, data: enc.encode(reportHtml(snap, (f) => `frames/${f.frame_id}.png`, null)) }, { name: `${dir}/report.json`, data: enc.encode(JSON.stringify(snap, null, 1)) }];
-  for (const f of reportFrames(snap)) { const bytes = await frameBytes(c, s.db, s.ws, f.run_id, f.frame_id); if (bytes) files.push({ name: `${dir}/frames/${f.frame_id}.png`, data: bytes }); }
+  const files: { name: string; data: Uint8Array }[] = [{ name: `${dir}/index.html`, data: enc.encode(reportHtml(snap, (f) => `frames/${f.frame_id}.webp`, null)) }, { name: `${dir}/report.json`, data: enc.encode(JSON.stringify(snap, null, 1)) }];
+  for (const f of reportFrames(snap)) { const bytes = await frameBytes(c, s.db, s.ws, f.run_id, f.frame_id); if (bytes) files.push({ name: `${dir}/frames/${f.frame_id}.webp`, data: bytes }); }
   await audit(s, "report.export", row.id);
   return c.body(zip(files) as unknown as ArrayBuffer, 200, { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${dir}.zip"` });
 });
@@ -433,23 +433,25 @@ async function publicReport(c: C): Promise<{ row: ReportRow; snap: Report } | Re
 
 app.get("/r/:token", async (c) => {
   const r = await publicReport(c);
-  return r instanceof Response ? r : page(c, 200, reportHtml(r.snap, (f) => `/r/${c.req.param("token")}/frames/${f.run_id}/${f.frame_id}.png`, "/fonts"));
+  return r instanceof Response ? r : page(c, 200, reportHtml(r.snap, (f) => `/r/${c.req.param("token")}/frames/${f.run_id}/${f.frame_id}.webp`, "/fonts"));
 });
 
 // Only frames named in that report's snapshot are served through its token.
 app.get("/r/:token/frames/:run/:file", async (c) => {
   const r = await publicReport(c);
   if (r instanceof Response) return new Response("not found", { status: r.status });
-  const run = c.req.param("run"), frame = c.req.param("file").replace(/\.png$/, "");
+  const run = c.req.param("run"), frame = c.req.param("file").replace(/\.webp$/, "");
   const bytes = reportFrames(r.snap).some((f) => f.run_id === run && f.frame_id === frame) ? await frameBytes(c, d1(c.env.DB), r.row.workspace_id, run, frame) : null;
-  return bytes ? new Response(bytes as unknown as ArrayBuffer, { headers: { "Content-Type": "image/png", "Cache-Control": "private, max-age=3600", ...HEADERS } }) : new Response("not found", { status: 404 });
+  return bytes ? new Response(bytes as unknown as ArrayBuffer, { headers: { "Content-Type": "image/webp", "Cache-Control": "private, max-age=3600", ...HEADERS } }) : new Response("not found", { status: 404 });
 });
 
 // App shell: known routes get it with 200, everything else gets the same shell with a real 404 status.
 app.get("*", async (c) => {
   const shell = await c.env.ASSETS.fetch(new URL("/", c.req.url));
   const known = APP_ROUTES.test(new URL(c.req.url).pathname);
-  return new Response(shell.body, { status: known ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": APP_CSP,
+  // index.html carries a static first paint of the landing hero. Every other route gets the shell without it.
+  const html = (await shell.text()).replace(/<!--hero-->[\s\S]*<!--\/hero-->/, "");
+  return new Response(html, { status: known ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": APP_CSP,
     ...(known && INDEXABLE.test(new URL(c.req.url).pathname) ? {} : { "X-Robots-Tag": "noindex" }), ...HEADERS } });
 });
 

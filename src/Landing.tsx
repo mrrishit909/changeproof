@@ -13,6 +13,10 @@ const A = PAIR.a!, B = PAIR.b!;
 const attempts = RUNS.flatMap((r) => r.steps.filter((s) => s.attempts.length > 1).map((s) => `${s.attempts.length} on ${r.build.id}-${r.profile.id.startsWith("phone") ? "P" : "D"}-${pad(s.n)}`));
 const frames = of("2291").concat(of("2304")).reduce((n, r) => n + r.steps.filter((s) => s.frame).length, 0);
 
+// The step 07 pair as index.html painted it, captured before React clears the root. Absent when the app was entered on another route.
+const PAINTED = [...document.querySelectorAll<HTMLImageElement>("#root .zp img")];
+const painted = (id: string) => PAINTED.find((i) => i.getAttribute("src")?.endsWith(`/${id}.webp`)) ?? null;
+
 export function Landing() {
   const { session, start } = useApp();
   const [busy, setBusy] = useState(false);
@@ -50,15 +54,15 @@ export function Landing() {
             return <a key={s.n} className={`lc${s.n === 7 ? " hot" : ""}`} href={SAMPLE.replace("step=7", `step=${s.n}`)} onClick={(e) => { e.preventDefault(); void open(s.n); }}>
               <span className="vh">Open step {pad(s.n)}, {s.name}. Before {STATUS[statusOf(A.steps[s.n - 1])].word}, after {STATUS[b].word}.</span>
               <span aria-hidden="true">{pad(s.n)} <span className="sn">{s.short}</span></span>
-              <span className="lth"><Shot run={A} step={A.steps[s.n - 1]} side="A" thumb eager /><Shot run={B} step={s} side="B" thumb eager /></span>
+              <span className="lth"><Shot run={A} step={A.steps[s.n - 1]} side="A" thumb /><Shot run={B} step={s} side="B" thumb /></span>
               <span aria-hidden="true" className={b === "pass" ? "" : "f"}>B {STATUS[b].glyph} {STATUS[b].word}</span>
             </a>;
           })}
         </div>
         <div className="zoom">
-          <div className="zp"><Fig run={A} step={A.steps[6]} side="A" n={7} eager /><Fig run={B} step={B.steps[6]} side="B" n={7} eager /></div>
+          <div className="zp"><Fig run={A} step={A.steps[6]} side="A" n={7} eager adopt={painted("2291-P-07")} /><Fig run={B} step={B.steps[6]} side="B" n={7} eager adopt={painted("2304-P-07")} /></div>
           <div className="zc">
-            <FactBox pair={PAIR} />
+            <FactBox pair={PAIR} h="h2" />
             <p className="note">Under the runner result sits a separate AI explanation. It cites frame and event IDs such as <code>2304-P-07</code> and <code>2304-P-01.con2</code>, lists what it could not establish, and is rejected by code if it cites an ID that does not exist.</p>
           </div>
         </div>
@@ -94,7 +98,7 @@ export function Landing() {
           <p className="n">$79 <small>per month, team</small></p>
           <p className="n">$199 <small>per month, agency, with client-branded reports</small></p>
           <p className="note">Planned pricing, not yet tested with buyers. Your own runner produces the frames, so the price does not grow with snapshot count.</p>
-          <p className="note"><Link to="/pricing">Pricing detail and pilot interest</Link> · <Link to="/activity">How the runner and the signed import work</Link></p>
+          <p className="note"><a href="/walkthrough">Two-minute walkthrough, no sign-in</a> · <Link to="/pricing">Pricing detail and pilot interest</Link> · <Link to="/activity">How the runner and the signed import work</Link></p>
         </div>
       </section>
       <footer className="note">Fernhill Supply is a fictional fixture shop built for this sample. Its builds, commits and people are synthetic. The frames, timings and results are real output of the runner in this repository ({tally(B).text} on the phone profile of build {B.build.id}). No explanation shown in the sample is a live analysis.</footer>
