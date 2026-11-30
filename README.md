@@ -27,7 +27,7 @@ Open http://localhost:8789 and choose "Open this comparison". No sign-up: you ge
 |---|---|
 | `fixture-app/` | Owned static checkout with three builds chosen by `?build=`: 2291 passes, 2304 fixes a promo bar over the Pay button below 480 px, 2305 is the fix. |
 | `runner/` | Node and Playwright. Runs the one reviewed journey against allow-listed targets, keeps every attempt, redacts, signs. |
-| `fixtures/evidence.json`, `public/evidence/` | A real run of that runner: 6 runs (three builds at 1280x800 and 390x844), 52 PNG frames including one per attempt of each retried step, 2.5 MB, plus 43 KB of signed bundles. Committed so the demo never depends on CI artifact storage. |
+| `fixtures/evidence.json`, `public/evidence/` | A real run of that runner: 6 runs (three builds at 1280x800 and 390x844), 52 WebP frames (at most 960 px wide) including one per attempt of each retried step, 0.75 MB, plus 44 KB of signed bundles. Committed so the demo never depends on CI artifact storage. |
 | `worker/` | Hono Worker: signed import, compare view, explanation job, decision gate, reports. |
 | `shared/verdict.ts` | Status, tally, pairing and the approval gate. Used by runner, Worker and frontend. |
 | `src/` | React frontend: the "cutting room" workspace. |
@@ -46,6 +46,15 @@ The runner starts the fixture app on 127.0.0.1:8799 if it is not already running
 
 Everything here runs in fixture mode. The explanation text in `fixtures/recorded-explanations.json` was written by hand to the output schema; no model produced it and no API call has been made. Live mode needs a pilot workspace and `ANTHROPIC_API_KEY` in the Worker environment; it then calls `meteredClaude` (the only place the SDK is used) under a 35 USD hard cap. Neither a pilot sign-in route nor a live call has been exercised yet.
 
+## Walkthrough, skill and plugin
+
+- `/walkthrough` is a self-guided page showing the sign-off decision with synthetic data: no sign-in, no API call. `walkthrough/standalone.html` is the same page as one file with no network requests, and `walkthrough/ARTIFACT_PROMPT.md` is a prompt to recreate it as a Claude.ai Artifact.
+- `.claude/skills/explain-release-failure/SKILL.md` is a Claude Code project skill for the product's review task. Inside this repository: `/explain-release-failure examples/explain-input.json`. It reads files only and needs no API key.
+- The repository also installs as a Claude Code plugin (`.claude-plugin/plugin.json`). From a clone: `claude --plugin-dir /path/to/changeproof`, then `/changeproof:explain-release-failure <file>`. Installation has not been verified in an isolated profile.
+- `examples/` holds the demo's export (`changeproof-report-2305/`, also zipped) and the skill's example input and reference answer.
+
+More: `ARCHITECTURE.md`, `DATA_SOURCES.md`, `TESTING.md`, `LIMITATIONS.md`, `DEPLOYMENT.md`, `VISUAL_DESIGN.md`, `MOTION_SYSTEM.md`, `CASE_STUDY.md`, `docs/API.md`.
+
 ## Tests
 
 ```
@@ -61,7 +70,7 @@ Acceptance cases by test name: "passing assertions stay passing when only cosmet
 - The hosted app cannot launch a browser. In the sample, "rerun" imports a committed result; a fresh run needs the local runner or the workflow.
 - In live mode the model would receive redacted text, measured geometry and the failing frame pair as images. That request is covered by a mocked-client test only; it has never been sent.
 - One journey, one browser engine (Chromium) in the runner. Device profiles are emulated, not real devices.
-- Frames are PNG, at most 200 KB each. Imported frames are stored in D1 as base64.
+- Frames are WebP, at most 960 px wide and 200 KB each. Imported frames are stored in D1 as base64.
 - Journeys are read only by design (`/journeys`); they change through a reviewed commit that also updates `runner/journeys/reviews.json`. No pilot sign-in or deployment yet. `/pricing` states a price hypothesis (not on sale) and stores pilot interest, with consent, in a private table.
 
 Fonts: Barlow and IBM Plex Mono, self-hosted Latin subsets under the SIL Open Font License (`public/fonts/OFL.txt`).

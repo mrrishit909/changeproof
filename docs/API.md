@@ -28,7 +28,7 @@ Stored per run, immutably: commit SHA, build ID, browser and device profile, fix
 | 201 `{ run_id, build_id, profile_id, duplicate: false, frames_stored }` | Stored. |
 | 200 `{ ..., duplicate: true }` | Same run ID with identical results: stored once. |
 | 401 `unsigned`, `bad_signature` | No signature, altered after signing, or wrong secret. Checked before anything else. |
-| 400 `malformed`, `bad_frame` | Not the schema (strict: unknown fields are refused), or a frame that is not a PNG of the stated size and hash (limit 200 KB). |
+| 400 `malformed`, `bad_frame` | Not the schema (strict: unknown fields are refused), or a frame that is not a WebP image of the stated size and hash (limit 200 KB). |
 | 422 `target_not_allowed` | The run's target origin is not the fixture app or the configured `OWNED_PREVIEW_ORIGIN`. |
 | 422 `contains_secret` | A console, network or error text still looks like a credential, card number or email. |
 | 409 `run_id_conflict`, `build_commit_mismatch` | A stored run is never overwritten; a build ID never moves to another commit. |
@@ -42,7 +42,7 @@ Audit events: `run.import`, `run.import_refused`.
 |---|---|
 | `GET /api/releases` | Builds with commit facts, per-profile tallies derived from imported runs, and the decision. |
 | `GET /api/compare?before=<build>&after=<build>` | Both releases, their runs (frames carry a `url`), the approval `gate` `{ ok, reasons, cautions }` for the caller, `settings`, the latest explanation job per profile for the exact pair of runs, and whether the demo rerun is available. 404 if either build has no run. |
-| `GET /api/frames/:run/:frame` | PNG of a frame that arrived inside an import, for its workspace only. Frames of the committed set are static files under `/evidence/`. |
+| `GET /api/frames/:run/:frame` | WebP image of a frame that arrived inside an import, for its workspace only. Frames of the committed set are static files under `/evidence/`. |
 | `GET /api/activity` | Reviewed journey, allowed targets, imported runs, audit log, jobs, usage. `budget` is null unless the caller is an owner. |
 
 Pass, flaky, fail and not reached are never stored. Both the server and the client derive them from attempts with `stepStatus()`.
@@ -52,7 +52,7 @@ Pass, flaky, fail and not reached are never stored. Both the server and the clie
 | Method and path | Notes |
 |---|---|
 | `GET /api/journeys` | Read only. The committed journey (steps, action and assertion text, selectors, measured target), its review record (`reviewed_by`, `reviewed_on`, `reviewed_commit`, source `sha256`), the runner's allow-listed targets and limits. There is no write route for journeys, targets or scripts. |
-| `GET /api/runs/:id` | One imported run in full: every step, every attempt with its result, error, duration, start time and its own frame (`attempts[].frame`, kept for each attempt of a step that needed more than one), plus triage rows. |
+| `GET /api/runs/:id` | One imported run in full: every step, every attempt with its result, error, duration, start time and its own frame (`attempts[].frame`, kept for each attempt of a step that needed more than one), plus triage rows and `explanations` (jobs that involved the run, with `latency_ms` from the ledger; null in recorded mode). Console lines and requests carry the `attempt` they happened in. |
 | `GET /api/triage` | Every failed or flaky step across imported runs with its triage state (`new` when untouched). |
 | `PUT /api/runs/:id/steps/:n/triage` `{ version, state: "new" | "known" | "accepted_risk", note? }` | Owner or reviewer (403 for reader). 422 `not_a_failure` unless the runner recorded that step as failed or flaky; 422 `note_required` for `accepted_risk` without a note; 409 on a stale `version` (0 when never triaged). Audit: `triage.set`. Triage never changes a result or the approval gate. |
 
@@ -60,7 +60,7 @@ Pass, flaky, fail and not reached are never stored. Both the server and the clie
 
 Both job endpoints take a client `idempotency_key` (8 to 64 URL-safe characters), return 202 `{ job, reused }`, and reuse the existing job for a repeated key or an identical job still in flight. Poll `GET /api/jobs/:id`. `POST /api/jobs/:id/cancel` cancels a queued or running job (409 `already_finished`). States: `queued`, `running`, `reviewable`, `failed`, `cancelled`.
 
-`POST /api/explanations` `{ idempotency_key, before_run, after_run }` (owner or reviewer). Code selects and redacts the evidence (`buildEvidence`); in live mode the first failing step's frame pair (at most two PNG frames, each under 300 KB, already masked and captured at CSS pixels by the runner) is added as image blocks after the redacted text. The model answers in the `Explanation` schema (prompt `explain-v2`), and `checkExplanation` rejects any answer citing an ID that does not exist. Result: `{ explanation, sent, before_run, after_run, run_id, model, prompt_version, recorded }`. Recorded mode feeds a committed answer through the same check and exists only for the committed runs. Failure codes: `unknown_evidence_id` (with `rejected_ids`), `uncited`, `malformed`, `no_recording`, `nothing_to_explain`, `not_comparable`, `no_key`, `cap_reached`, `kill_switch`, `stale_prices`, `prompt_too_large`, `timeout`, `refusal`, `truncated`, `provider_error`. A failed job never carries an explanation.
+`POST /api/explanations` `{ idempotency_key, before_run, after_run }` (owner or reviewer). Code selects and redacts the evidence (`buildEvidence`); in live mode the first failing step's frame pair (at most two WebP frames, each under 300 KB, already masked and downscaled by the runner) is added as image blocks after the redacted text. The model answers in the `Explanation` schema (prompt `explain-v3`), and `checkExplanation` rejects any answer that cites an ID the model was not shown, cites nothing, or whose prose contains a URL, a shell-like command or script (code `malformed`). Untrusted text is entity- or unicode-escaped before it is placed inside a prompt tag. The result carries `latency_ms` for a live request. Result: `{ explanation, sent, before_run, after_run, run_id, model, prompt_version, recorded }`. Recorded mode feeds a committed answer through the same check and exists only for the committed runs. Failure codes: `unknown_evidence_id` (with `rejected_ids`), `uncited`, `malformed`, `no_recording`, `nothing_to_explain`, `not_comparable`, `no_key`, `cap_reached`, `kill_switch`, `stale_prices`, `prompt_too_large`, `timeout`, `refusal`, `truncated`, `provider_error`. A failed job never carries an explanation.
 
 `POST /api/reruns` `{ idempotency_key, build: "2305" }` (demo only; 422 `runner_required` elsewhere). Imports the committed runs of the fixed build through the signed import.
 
@@ -81,8 +81,8 @@ Both job endpoints take a client `idempotency_key` (8 to 64 URL-safe characters)
 | `POST /api/reports` `{ idempotency_key, before, after, expires_in_days: 1 | 7 | 30 }` | Owner or reviewer. Freezes a sanitized snapshot. 201 `{ id, token, path, expires_at }`; the same key returns the same report. |
 | `GET /api/reports` | List with `state` (`active`, `expired`, `revoked`) and `path`. |
 | `POST /api/reports/:id/revoke` | 409 `already_revoked`. |
-| `GET /api/reports/:id/export.zip` | The static export folder: `index.html`, `report.json`, `frames/*.png`. Opens from disk. |
+| `GET /api/reports/:id/export.zip` | The static export folder: `index.html`, `report.json`, `frames/*.webp`. Opens from disk. |
 | `GET /r/:token` | Public, no session. The report as HTML. 404 unknown, 410 expired or revoked. |
-| `GET /r/:token/frames/:run/:frame.png` | Only frames named in that snapshot. |
+| `GET /r/:token/frames/:run/:frame.webp` | Only frames named in that snapshot. |
 
 A snapshot holds: builds and commits, the decision with the approver's name, the runner verdict, per-step results with attempts, key frames, and any accepted explanation with its recorded label. It never holds console or network detail, addresses, member emails, the commit author or signatures. Only the SHA-256 of the token is stored.

@@ -1,0 +1,231 @@
+{
+ "schema": "changeproof.report/1",
+ "generated_at": "2026-11-30T04:30:16.725Z",
+ "workspace_name": "Fernhill Supply (sample workspace)",
+ "journey": {
+  "name": "Guest checkout, 1 item, card payment",
+  "version": 3,
+  "reviewed_on": "2026-11-20"
+ },
+ "fixture_version": "v14",
+ "before": {
+  "build_id": "2291",
+  "commit_sha": "a41c9e7",
+  "committed_on": "2026-11-24"
+ },
+ "after": {
+  "build_id": "2305",
+  "commit_sha": "9bd27c4",
+  "committed_on": "2026-11-28",
+  "message": "fix(checkout): promo bar sits above the header at every width"
+ },
+ "decision": {
+  "state": "approved",
+  "by_name": "Oluwaseun Adebayo-Fitzgerald",
+  "at": "2026-11-30T04:30:16.715Z",
+  "reason": null
+ },
+ "runner_verdict": "pass",
+ "profiles": [
+  {
+   "id": "desktop-1280",
+   "viewport": "1280x800",
+   "comparable": true,
+   "why_not": null,
+   "tally_a": "8/8 pass",
+   "tally_b": "8/8 pass",
+   "steps": [
+    {
+     "n": 1,
+     "name": "Open product page",
+     "assertion": "heading 'Enamel kettle, 1.6 L' is visible",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 2,
+     "name": "Add kettle to basket",
+     "assertion": "[data-test=basket-count] has text '1'",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 3,
+     "name": "Open basket",
+     "assertion": "[data-test=line-total] has text '£34.00'",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 4,
+     "name": "Enter contact and address",
+     "assertion": "no [aria-invalid=true]; [data-test=continue] is enabled",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 5,
+     "name": "Choose standard delivery",
+     "assertion": "[data-test=total] has text '£38.50'",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 6,
+     "name": "Enter test card",
+     "assertion": "[data-test=card-ok] is visible",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 7,
+     "name": "Review and pay",
+     "assertion": "click resolves; POST /api/orders is sent",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 8,
+     "name": "See order confirmation",
+     "assertion": "heading 'Order FX-000418 confirmed' is visible",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    }
+   ],
+   "key_frames": [
+    {
+     "n": 8,
+     "name": "See order confirmation",
+     "a": {
+      "run_id": "r-2291-d-01",
+      "frame_id": "2291-D-08"
+     },
+     "b": {
+      "run_id": "r-2305-d-01",
+      "frame_id": "2305-D-08"
+     },
+     "marks_b": [],
+     "width": 1280,
+     "height": 800
+    }
+   ]
+  },
+  {
+   "id": "phone-390",
+   "viewport": "390x844",
+   "comparable": true,
+   "why_not": null,
+   "tally_a": "8/8 pass",
+   "tally_b": "8/8 pass",
+   "steps": [
+    {
+     "n": 1,
+     "name": "Open product page",
+     "assertion": "heading 'Enamel kettle, 1.6 L' is visible",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 2,
+     "name": "Add kettle to basket",
+     "assertion": "[data-test=basket-count] has text '1'",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 3,
+     "name": "Open basket",
+     "assertion": "[data-test=line-total] has text '£34.00'",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 4,
+     "name": "Enter contact and address",
+     "assertion": "no [aria-invalid=true]; [data-test=continue] is enabled",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 5,
+     "name": "Choose standard delivery",
+     "assertion": "[data-test=total] has text '£38.50'",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 6,
+     "name": "Enter test card",
+     "assertion": "[data-test=card-ok] is visible",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 7,
+     "name": "Review and pay",
+     "assertion": "click resolves; POST /api/orders is sent",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    },
+    {
+     "n": 8,
+     "name": "See order confirmation",
+     "assertion": "heading 'Order FX-000418 confirmed' is visible",
+     "a": "pass",
+     "b": "pass",
+     "b_error": null,
+     "b_attempts": []
+    }
+   ],
+   "key_frames": [
+    {
+     "n": 8,
+     "name": "See order confirmation",
+     "a": {
+      "run_id": "r-2291-p-01",
+      "frame_id": "2291-P-08"
+     },
+     "b": {
+      "run_id": "r-2305-p-01",
+      "frame_id": "2305-P-08"
+     },
+     "marks_b": [],
+     "width": 390,
+     "height": 844
+    }
+   ]
+  }
+ ],
+ "explanations": [],
+ "omitted": "Left out of this report on purpose: console and network detail, internal addresses, member email addresses, commit author details and import signatures."
+}
