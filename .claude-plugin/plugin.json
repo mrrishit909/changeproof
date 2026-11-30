@@ -1,0 +1,6 @@
+{
+  "name": "changeproof",
+  "description": "Explain a recorded release failure from a redacted ChangeProof runner bundle: observed failure with evidence IDs, possible explanation, confidence limits and next check, or insufficient evidence. Never proposes commands to run against a target.",
+  "version": "0.1.0",
+  "skills": "./.claude/skills"
+}
