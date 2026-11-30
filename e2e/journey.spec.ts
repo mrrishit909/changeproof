@@ -259,6 +259,15 @@ test("phone: static frame list, one-hand stepper, explanation sheet with focus r
   await open(page);
   await expect(page.locator("#strip")).toBeHidden();
   await expect(page.locator("#compare")).toHaveCount(0);
+  // The sample controls are one line behind a menu.
+  const menu = page.locator("details.samplemenu");
+  await expect(menu.locator("summary")).toContainText("Sample");
+  expect((await menu.boundingBox())!.height).toBeLessThanOrEqual(48);
+  await expect(page.getByRole("button", { name: "Restore sample" })).toBeHidden();
+  await menu.locator("summary").click();
+  await expect(page.getByLabel("Acting as")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Restore sample" })).toBeVisible();
+  await menu.locator("summary").click();
   // The failing step leads: the six passing steps before it are folded into one row, and step 07 is in the first screen.
   await expect(page.locator("#list .row")).toHaveCount(3);
   await expect(page.locator("#list .row.fold")).toContainText("6 steps passed");
@@ -298,7 +307,7 @@ test("phone: static frame list, one-hand stepper, explanation sheet with focus r
   await expect(page.locator('#list [data-id="2304-P-07.asr"]')).toBeFocused();
   for (const w of [390, 360]) {
     await page.setViewportSize({ width: w, height: 800 });
-    for (const path of ["/", "/compare?before=2291&after=2304&vp=d&step=5", "/releases", "/reports", "/activity", "/pricing"]) {
+    for (const path of ["/", "/compare?before=2291&after=2304&vp=d&step=5", "/releases", "/reports", "/activity", "/pricing", "/triage", "/journeys", "/run?id=r-2304-p-01"]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${path} at ${w}`).toBeLessThanOrEqual(0);
@@ -372,6 +381,9 @@ test("axe: landing, comparison (phone and desktop profiles), frame list, release
   await page.goto("/activity"); await expect(page.getByRole("heading", { name: "Imported runs" })).toBeVisible(); await scan("runs");
   await page.goto(href); await expect(page.getByRole("heading", { level: 1 })).toBeVisible(); await scan("public report");
   await page.goto("/pricing"); await expect(page.getByRole("heading", { level: 1, name: "Pricing" })).toBeVisible(); await scan("pricing");
+  await page.goto("/triage"); await expect(page.locator(".tri-list li")).toHaveCount(2); await scan("triage");
+  await page.goto("/journeys"); await expect(page.locator("[data-journey]")).toHaveCount(1); await scan("journeys");
+  await page.goto("/run?id=r-2304-d-01"); await expect(page.locator('[data-attempt="2304-D-05.a2"]')).toBeVisible(); await scan("run detail");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/compare?before=2291&after=2304&vp=p&step=7");
   await expect(page.locator("#list .row.sel .rb")).toBeVisible();
@@ -447,11 +459,17 @@ test("pricing is labeled as a hypothesis and the pilot-interest form needs conse
   await expect(page).toHaveURL(/\/pricing$/);
   await expect(page.locator(".page > .lede")).toContainText("A price hypothesis, not an offer. ChangeProof is not on sale");
   await expect(page.locator(".plans li")).toHaveText([/Hypothesis · team\$79 per month, per team/, /Hypothesis · agency\$199 per month/]);
+  await expect(page.locator(".plans li").first()).toContainText("10 reviewed journeys");            // included volume
+  await expect(page.locator(".plans li").nth(1)).toContainText("move up when");                     // upgrade trigger
+  await expect(page.locator(".offer")).toContainText("Pilot offer. The first five teams get 60 days free");
   const send = page.getByRole("button", { name: "Register pilot interest" });
   await expect(send).toHaveAttribute("aria-disabled", "true");
   await send.click({ force: true });   // a blocked press explains itself
   await expect(page.locator("#pi-msg")).toHaveText("Enter an email address.");
   await page.getByLabel("Work email").fill("not-an-address");
+  await send.click({ force: true });
+  await expect(page.locator("#pi-msg")).toHaveText("Say which team or agency this is for.");
+  await page.getByLabel("Team or agency").fill("Northgate Studio");
   await send.click({ force: true });
   await expect(page.locator("#pi-msg")).toHaveText("Tick the consent box so your details may be stored.");
   await page.getByRole("checkbox").check();
@@ -461,6 +479,7 @@ test("pricing is labeled as a hypothesis and the pilot-interest form needs conse
   await expect(page.locator("#pi-msg")).toHaveText("That does not look like an email address. Nothing was stored.");
   await expect(page.getByLabel("Work email")).toHaveValue("not-an-address");   // the draft is kept
   await page.getByLabel("Work email").fill("release.lead@studio.example");
+  await page.getByLabel("Team or agency").fill("Northgate Studio");
   await page.getByLabel("Which plan fits").selectOption("agency");
   await page.getByLabel(/What would you check/).fill("Checkout on phones before every Friday release");
   const stored = page.waitForResponse((r) => r.url().endsWith("/api/pilot-interest"));
@@ -472,4 +491,73 @@ test("pricing is labeled as a hypothesis and the pilot-interest form needs conse
   await page.request.post("/api/demo/start", { data: { role: "owner" } });
   expect((await page.request.get("/api/pilot-interest")).status()).toBe(404);
   expect(await (await page.request.get("/api/activity")).text()).not.toContain("studio.example");
+});
+
+test("run detail lists every attempt with its own frame and timing; triage is set by a reviewer, refused for a reader, and changes no result", async ({ page }) => {
+  await open(page);
+  await rail(page).getByRole("link", { name: "Run detail: every attempt with its frame" }).click();
+  await expect(page).toHaveURL(/\/run\?id=r-2304-p-01#step-7/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run r-2304-p-01");
+  const s7 = page.locator("#step-7");
+  await expect(s7.locator("tbody tr")).toHaveCount(3);
+  await expect(s7.locator("tbody tr").first()).toContainText("1 of 3");
+  await expect(s7.locator("tbody tr").first()).toContainText("intercepts pointer events");
+  for (const n of [1, 2, 3]) await expect(s7.locator(`[data-attempt="2304-P-07.a${n}"] img`)).toHaveAttribute("src", `/evidence/r-2304-p-01/2304-P-07.a${n}.png`);
+  await expect(page.locator("#step-8")).toContainText("Not reached");
+  await expect(page.locator("#step-1 form.tri")).toHaveCount(0);          // a passing step has nothing to triage
+  // Flaky step on the desktop run: two attempts, two different frames, both with timings.
+  await page.goto("/run?id=r-2304-d-01#step-5");
+  const s5 = page.locator("#step-5");
+  await expect(s5.locator("tbody tr")).toHaveText([/1 of 2.*FAIL.*\d+ ms.*expected '£38\.50', received '£34\.00'.*2304-D-05\.a1/, /2 of 2.*PASS.*\d+ ms.*assertion held.*2304-D-05\.a2/]);
+  await expect.poll(() => s5.locator("img").evaluateAll((imgs) => imgs.length === 2 && imgs.every((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth === 1280))).toBe(true);
+  await expect(s5).toContainText("2 attempts, all kept. The step's result is flaky pass");
+  // Triage it as a known issue.
+  const tri = s5.locator("form.tri");
+  await expect(tri).toContainText("Not triaged yet.");
+  await tri.getByText("Accepted risk", { exact: true }).click();
+  await tri.getByRole("button", { name: "Save triage" }).click({ force: true });
+  await expect(tri).toContainText("Accepting a risk needs a note saying why.");
+  await tri.getByLabel("Note for 2304-D-05.asr").fill("Slow total on first quote, tracked for the next build");
+  await tri.getByRole("button", { name: "Save triage" }).click();
+  await expect(tri.getByRole("status")).toHaveText("2304-D-05.asr marked accepted risk. Logged.");
+  await expect(tri).toContainText("Accepted risk, set by Oluwaseun Adebayo-Fitzgerald");
+  // The triage screen shows both failures; the result beside each is still the runner's.
+  await page.getByRole("link", { name: "Triage", exact: true }).click();
+  await expect(page.locator(".tri-list li")).toHaveCount(2);
+  const flaky = page.locator(".tri-list li", { hasText: "2304-D-05.asr" });
+  await expect(flaky).toContainText("FLAKY PASS");
+  await expect(flaky.getByRole("radio", { name: "Accepted risk" })).toBeChecked();
+  await expect(page.locator(".tri-list li", { hasText: "2304-P-07.asr" }).getByRole("radio", { name: "New" })).toBeChecked();
+  // A reader sees it and cannot change it.
+  const reloaded = page.waitForEvent("load");
+  await page.getByLabel("Acting as").selectOption("m-client");
+  await reloaded;
+  await expect(page.locator(".tri-list li").first().getByRole("radio", { name: "Known" })).toBeDisabled();
+  await expect(page.locator(".tri-list li").first().getByRole("button", { name: "Save triage" })).toBeDisabled();
+  await expect(page.locator(".tri-list li").first()).toContainText("has the reader role");
+  expect((await page.request.put("/api/runs/r-2304-p-01/steps/7/triage", { data: { version: 0, state: "known" } })).status()).toBe(403);
+  // Accepting a risk did not open sign-off on the failing build.
+  await page.goto("/compare?before=2291&after=2304&vp=p&step=7");
+  await expect(rail(page).getByRole("button", { name: "Approve build 2304" })).toHaveAttribute("aria-disabled", "true");
+  // The log names who triaged.
+  await page.goto("/activity");
+  await expect(page.locator("table").last()).toContainText("triage.set");
+});
+
+test("journeys are read only: steps, selectors, targets and the review record are shown, and the screen has nothing to type into", async ({ page }) => {
+  await open(page);
+  await page.getByRole("link", { name: "Journeys", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Journeys");
+  await expect(page.locator(".page > .lede")).toContainText("a journey changes only through a reviewed commit, never through the web interface");
+  const j = page.locator("[data-journey=guest-checkout-1-item-card]");
+  await expect(j).toContainText("by Oluwaseun Adebayo-Fitzgerald on 2026-11-20, at commit 46962b8");
+  await expect(j).toContainText("runner/journeys/guest-checkout.ts");
+  await expect(j.locator("tbody tr")).toHaveCount(8);
+  await expect(j.locator("tbody tr").nth(6)).toContainText("[data-test=pay]");
+  await expect(j.locator("tbody tr").nth(6)).toContainText("click resolves; POST /api/orders is sent");
+  await expect(page.getByRole("heading", { name: "Allow-listed targets" })).toBeVisible();
+  await expect(page.locator("main")).toContainText("http://127.0.0.1:8799");
+  await expect(page.locator("main")).toContainText("not configured: the runner refuses this key");
+  await expect(page.locator("main input, main textarea, main select, main [contenteditable], main form")).toHaveCount(0);
+  expect((await page.request.post("/api/journeys", { data: { target: "https://example.com" } })).status()).toBe(404);
 });
