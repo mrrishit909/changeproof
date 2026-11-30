@@ -1,0 +1,30 @@
+{
+  "note": "Owned test fixture. Fernhill Supply is a fictional shop; these builds, commits and people are synthetic. The runner reads build metadata only from this file.",
+  "fixture_version": "v14",
+  "builds": {
+    "2291": {
+      "commit_sha": "a41c9e7",
+      "author_name": "Henrietta Castellanos-Oyelaran",
+      "author_email": "henrietta@fernhill.test",
+      "committed_on": "2026-11-24",
+      "message": "fix(basket): keep line total in step with quantity",
+      "change_summary": "Basket line total recalculates when quantity changes. Files: fixture-app/app.js (basket view). No layout or style changes."
+    },
+    "2304": {
+      "commit_sha": "f3e08b2",
+      "author_name": "Marguerite Vandersloot-Nakamura",
+      "author_email": "marguerite@fernhill.test",
+      "committed_on": "2026-11-27",
+      "message": "feat(checkout): sticky free-delivery promo bar",
+      "change_summary": "Adds a PromoBar element (div.promo-bar) advertising free delivery over 40 pounds. At 480px and wider it is a strip above the header. Below 480px it is fixed to the bottom of the viewport. Buttons become pill shaped and headings drop to weight 600. The delivery step now recomputes promo eligibility before showing the total. Files: fixture-app/style.css, fixture-app/app.js (PromoBar, delivery step)."
+    },
+    "2305": {
+      "commit_sha": "9bd27c4",
+      "author_name": "Marguerite Vandersloot-Nakamura",
+      "author_email": "marguerite@fernhill.test",
+      "committed_on": "2026-11-28",
+      "message": "fix(checkout): promo bar sits above the header at every width",
+      "change_summary": "PromoBar is no longer fixed to the viewport bottom below 480px; it is a static strip above the header at every width. Promo eligibility is computed once at load instead of during the delivery step. Pill buttons and heading weight from build 2304 are kept. Files: fixture-app/style.css, fixture-app/app.js."
+    }
+  }
+}
