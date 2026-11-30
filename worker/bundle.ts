@@ -21,8 +21,8 @@ const StepSchema = z.strictObject({
   action: z.strictObject({ text: text(200), ms: z.number().int().min(0).nullable() }),
   assertion: z.strictObject({ text: text(200).min(1) }),
   attempts: z.array(z.strictObject({ n: z.number().int().min(1).max(10), result: z.enum(["pass", "fail"]), error: text(400).nullable(), ms: z.number().int().min(0), at: iso, frame: FrameSchema.nullable().optional() })).max(10),
-  console: z.array(z.strictObject({ level: text(12), text: text(300) })).max(20),
-  network: z.array(z.strictObject({ method: text(8), path: text(160), status: z.number().int().min(100).max(599).nullable(), ms: z.number().int().min(0).nullable() })).max(30),
+  console: z.array(z.strictObject({ attempt: z.number().int().min(1).max(10), level: text(12), text: text(300) })).max(20),
+  network: z.array(z.strictObject({ attempt: z.number().int().min(1).max(10), method: text(8), path: text(160), status: z.number().int().min(100).max(599).nullable(), ms: z.number().int().min(0).nullable() })).max(30),
   frame: FrameSchema.nullable(),
   marks: z.array(z.strictObject({ kind: z.enum(["target", "intercept"]), label: text(80), x: px, y: px, w: px, h: px })).max(4),
 });
