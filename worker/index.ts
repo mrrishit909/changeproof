@@ -5,10 +5,10 @@ import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { ImportRefused, MAX_IMPORT_BODY, base64Bytes, hmacHex, importBundle } from "./bundle";
-import { DEMO_FIXED_BUILD, FIXTURE_ORIGIN, RECORDED_LABEL, allowedOrigins, comparePairs, compareView, getJob, getReleaseRow, listReleases, loadRuns, runJob, seedDemo, wipeWorkspace, type ExplainResult, type Job, type Sql } from "./domain";
+import { DEMO_FIXED_BUILD, FIXTURE_ORIGIN, RECORDED_LABEL, allowedOrigins, comparePairs, compareView, getJob, getReleaseRow, journeysView, listReleases, loadRuns, runJob, seedDemo, triageList, triageRows, wipeWorkspace, type ExplainResult, type Job, type Sql } from "./domain";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
 import { buildReport, reportHtml, zip, type Report } from "./report";
-import { runVerdict, tally } from "../shared/verdict.ts";
+import { runVerdict, stepStatus, tally } from "../shared/verdict.ts";
 
 type Env = { DB: D1Database; ASSETS: { fetch(req: Request | URL | string): Promise<Response> }; SESSION_SECRET?: string; IMPORT_SECRET?: string; OWNED_PREVIEW_ORIGIN?: string; ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string };
 type Who = Session & { name: string; db: Sql };
@@ -19,7 +19,8 @@ const COOKIE = "cp_session";
 const DEMO_TTL_MS = 24 * 3600 * 1000;
 const MAX_DEMO_WORKSPACES = 400;   // refuse new demos beyond this until old ones expire
 const MAX_BODY = 16 * 1024;
-const APP_ROUTES = /^\/(|releases|compare|reports|activity|pricing)$/;
+const APP_ROUTES = /^\/(|releases|compare|reports|activity|pricing|journeys|triage|run)$/;
+const INDEXABLE = /^\/(|pricing)$/;   // marketing routes; everything else is a workspace screen
 const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" };
 // The same policy public/_headers gives static files. The shell is rebuilt here, so it has to be set here too.
 const APP_CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
@@ -42,7 +43,7 @@ const Key = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const Version = z.number().int().min(1);
 const Build = z.string().regex(/^\d{1,12}$/);
 const RunId = z.string().regex(/^[a-z0-9][a-z0-9-]{5,63}$/);
-const FRAME_PATH = /^[a-z0-9][a-z0-9-]{5,63}$/, FRAME_ID = /^\d{1,12}-[DP]-\d{2}$/;
+const FRAME_PATH = /^[a-z0-9][a-z0-9-]{5,63}$/, FRAME_ID = /^\d{1,12}-[DP]-\d{2}(\.a\d{1,2})?$/;
 
 async function startSession(c: C, s: Session) {
   setCookie(c, COOKIE, await signSession(c.env.SESSION_SECRET!, s), {
@@ -67,6 +68,7 @@ app.use("/api/*", async (c, next) => {
   await next();
   if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
   for (const [k, v] of Object.entries(HEADERS)) c.header(k, v);
+  c.header("X-Robots-Tag", "noindex");
 });
 
 /* ---------- public demo, no sign-up ---------- */
@@ -94,12 +96,12 @@ app.post("/api/demo/start", async (c) => {
 
 const MAX_PILOT_ROWS = 5000;   // ponytail: a flat cap instead of rate limiting; add per-address limits if the form is abused
 app.post("/api/pilot-interest", async (c) => {
-  const b = await body(c, z.object({ email: z.string().trim().max(190).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Enter an email address."), plan: z.enum(["team", "agency"]),
+  const b = await body(c, z.object({ email: z.string().trim().max(190).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Enter an email address."), organisation: z.string().trim().min(1, "Say which organisation this is for.").max(120), plan: z.enum(["team", "agency"]),
     note: z.string().trim().max(500).optional(), consent: z.literal(true, "Consent is required to store your details.") }));
   if (!b.ok) return b.res;
   const db = d1(c.env.DB);
   if (((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM pilot_interest"))?.n ?? 0) >= MAX_PILOT_ROWS) return fail(c, 503, "list_full", "The pilot list is full for now. Nothing was stored.");
-  await db.run("INSERT INTO pilot_interest (at, email, plan, note, consent) VALUES (?,?,?,?,1)", now(), b.data.email, b.data.plan, b.data.note || null);
+  await db.run("INSERT INTO pilot_interest (at, email, organisation, plan, note, consent) VALUES (?,?,?,?,?,1)", now(), b.data.email, b.data.organisation, b.data.plan, b.data.note || null);
   return c.json({ stored: true }, 201);
 });
 
@@ -212,6 +214,36 @@ app.get("/api/activity", async (c) => {
     audit: audit_events, jobs, calls, budget, budget_visible: s.role === "owner", analysis_mode: mode(c), key_configured: !!c.env.ANTHROPIC_API_KEY, imports_enabled: !!c.env.IMPORT_SECRET });
 });
 
+app.get("/api/journeys", async (c) => c.json(await journeysView(c.var.s.db, c.var.s.ws, c.env)));
+
+app.get("/api/runs/:id", async (c) => {
+  const s = c.var.s, id = c.req.param("id");
+  const run = RunId.safeParse(id).success ? (await loadRuns(s.db, s.ws)).find((r) => r.run_id === id) : undefined;
+  if (!run) return fail(c, 404, "not_found", "No such run in this workspace.");
+  return c.json({ run, triage: await triageRows(s.db, s.ws, id) });
+});
+
+app.get("/api/triage", async (c) => c.json({ items: await triageList(c.var.s.db, c.var.s.ws) }));
+
+// Triage is a person's note on a recorded failure. It changes no result and does not open the approval gate.
+app.put("/api/runs/:id/steps/:n/triage", async (c) => {
+  const s = c.var.s, id = c.req.param("id"), n = Number(c.req.param("n"));
+  if (!canEdit(s)) return denied(c);
+  const b = await body(c, z.object({ version: z.number().int().min(0), state: z.enum(["new", "known", "accepted_risk"]), note: z.string().trim().max(300).optional() }));
+  if (!b.ok) return b.res;
+  const run = (await loadRuns(s.db, s.ws)).find((r) => r.run_id === id), step = run?.steps[n - 1];
+  if (!run || !step || !Number.isInteger(n)) return fail(c, 404, "not_found", "No such step in this workspace.");
+  if (!["fail", "flaky"].includes(stepStatus(step.attempts))) return fail(c, 422, "not_a_failure", "Only a failed or flaky step can be triaged.");
+  if (b.data.state === "accepted_risk" && !b.data.note) return fail(c, 422, "note_required", "Accepting a risk needs a note saying why.");
+  const cur = (await triageRows(s.db, s.ws, id)).find((t) => t.step_n === n);
+  const changed = cur
+    ? await s.db.run("UPDATE triage SET state = ?, note = ?, set_by = ?, set_name = ?, set_at = ?, version = version + 1 WHERE workspace_id = ? AND run_id = ? AND step_n = ? AND version = ?", b.data.state, b.data.note || null, s.member, s.name, now(), s.ws, id, n, b.data.version)
+    : b.data.version !== 0 ? 0 : await s.db.run("INSERT OR IGNORE INTO triage (workspace_id, run_id, step_n, state, note, set_by, set_name, set_at) VALUES (?,?,?,?,?,?,?,?)", s.ws, id, n, b.data.state, b.data.note || null, s.member, s.name, now());
+  if (changed !== 1) return conflict(c, cur?.version ?? 0);
+  await audit(s, "triage.set", `${id}#${n}`, { from: cur?.state ?? "new", to: b.data.state, note: b.data.note || null });
+  return c.json({ triage: (await triageRows(s.db, s.ws, id)).find((t) => t.step_n === n) });
+});
+
 /* ---------- human release decision: role check, gate from imported data, optimistic concurrency, audit ---------- */
 
 app.post("/api/releases/:build/decision", async (c) => {
@@ -254,18 +286,19 @@ app.patch("/api/settings", async (c) => {
 
 async function startJob(c: C, key: string, kind: "explain" | "rerun", input: object, m: "recorded" | "live") {
   const s = c.var.s, text = JSON.stringify(input);
+  const load = (run: string, frame: string) => frameBytes(c, s.db, s.ws, run, frame);
   // The same key, or any job still in flight for the same input, returns the existing job.
   const existing = await getJob(s.db, s.ws, key)
     ?? await s.db.first<Job>("SELECT id, kind, status, mode, input, error, result, created_at, updated_at FROM jobs WHERE workspace_id = ? AND kind = ? AND status IN ('queued','running') AND input = ?", s.ws, kind, text);
   if (existing) {
     // A queued job whose first request died is picked up here; runJob ignores anything not queued.
-    try { c.executionCtx.waitUntil(runJob(s.db, c.env, s.ws, existing.id)); } catch { /* tests: jobs run inline */ }
+    try { c.executionCtx.waitUntil(runJob(s.db, c.env, s.ws, existing.id, null, load)); } catch { /* tests: jobs run inline */ }
     return c.json({ job: existing, reused: true });
   }
   const t = now();
   await s.db.run("INSERT OR IGNORE INTO jobs (workspace_id, id, kind, status, input, mode, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?)", s.ws, key, kind, text, m, t, t);
   await audit(s, "job.create", key, { kind, mode: m, ...input });
-  const work = runJob(s.db, c.env, s.ws, key);
+  const work = runJob(s.db, c.env, s.ws, key, null, load);
   let background = true;
   try { c.executionCtx.waitUntil(work); } catch { background = false; }   // no execution context outside the Workers runtime
   if (!background) await work;
@@ -416,7 +449,8 @@ app.get("/r/:token/frames/:run/:file", async (c) => {
 app.get("*", async (c) => {
   const shell = await c.env.ASSETS.fetch(new URL("/", c.req.url));
   const known = APP_ROUTES.test(new URL(c.req.url).pathname);
-  return new Response(shell.body, { status: known ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": APP_CSP, ...HEADERS } });
+  return new Response(shell.body, { status: known ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": APP_CSP,
+    ...(known && INDEXABLE.test(new URL(c.req.url).pathname) ? {} : { "X-Robots-Tag": "noindex" }), ...HEADERS } });
 });
 
 export default app;
