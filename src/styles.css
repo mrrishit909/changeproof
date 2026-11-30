@@ -370,6 +370,13 @@ td .ln{display:block}
   .vp-p .stage .ev.r1{grid-row:1}.vp-p .stage .ev.r2{grid-row:2}.vp-p .stage .ev.r3{grid-row:3}.vp-p .stage .ev.r4{grid-row:4}
 }
 @media (max-width:1000px){
+  /* tables that carry frames or selectors stack into labelled rows instead of scrolling sideways */
+  table.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  table.stack tr{display:grid;gap:4px;padding:12px 0;border-top:1px solid var(--line)}
+  table.stack td{display:block;border:0;padding:0;overflow-wrap:anywhere}
+  table.stack td[data-l]::before{content:attr(data-l) "  ";color:var(--ash)}
+  table.stack td[data-l]:has(.ln)::before{display:block}
+  .vp-p .athumb img{width:120px}
   .bar{flex-wrap:wrap;gap:0 8px}
   .bar nav{margin-left:-8px;width:calc(100% + 16px);overflow-x:auto}
   .bar nav a{padding:0 8px}
@@ -410,13 +417,6 @@ td .ln{display:block}
   .manifest dd{margin-bottom:8px}
   .page>h1{font-size:32px;line-height:36px}
   .plans{grid-template-columns:minmax(0,1fr)}
-  /* tables that carry frames or selectors stack into labelled rows instead of scrolling sideways */
-  table.stack thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  table.stack tr{display:grid;gap:4px;padding:12px 0;border-top:1px solid var(--line)}
-  table.stack td{display:block;border:0;padding:0;overflow-wrap:anywhere}
-  table.stack td[data-l]::before{content:attr(data-l) "  ";color:var(--ash)}
-  table.stack td[data-l]:has(.ln)::before{display:block}
-  .vp-p .athumb img{width:120px}
   .pilot .btn{width:100%}
   .pickf{padding:12px}
   .pickf label,.pickf select,.pickf .btn{width:100%}
