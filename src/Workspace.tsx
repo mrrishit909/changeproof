@@ -175,6 +175,7 @@ export function Workspace({ url }: { url: URL }) {
   const [zoom, setZoom] = useState<{ x: number; y: number } | null>(null);
   const [open, setOpen] = useState(true);
   const [cited, setCited] = useState<string | null>(null);
+  const [showPassed, setShowPassed] = useState(false);
   const setPos = (v: number) => setPosRaw(clamp(Math.round(v), 0, 100));
 
   const go = useCallback((patch: Record<string, string | number>, replace = true) => {
@@ -242,6 +243,10 @@ export function Workspace({ url }: { url: URL }) {
     requestAnimationFrame(() => strip.current?.querySelector<HTMLElement>(".cell[aria-current]")?.focus());
   };
 
+  // Phone: the list leads with the first step that did not simply pass. The steps before it fold into one row.
+  const oddStep = ref?.steps.find((s) => statusOf(pair?.a?.steps[s.n - 1]) !== "pass" || statusOf(pair?.b?.steps[s.n - 1]) !== "pass")?.n ?? 0;
+  const folded = small && !showPassed && oddStep > 2 && step >= oddStep ? oddStep - 1 : 0;
+
   if (cmp.loading && !data) return <div className="wrap"><p className="state" aria-busy="true">Loading the comparison</p></div>;
   if (cmp.error && !data) return <div className="wrap"><div className="state" role="alert"><h1 tabIndex={-1}>Comparison unavailable</h1><p>{cmp.error.message}</p>
     {cmp.error.status === 404 ? <Link className="btn" to="/releases">Choose two builds</Link> : <button className="btn" onClick={() => void cmp.reload()}>Try again</button>}</div></div>;
@@ -280,7 +285,7 @@ export function Workspace({ url }: { url: URL }) {
           return <button key={s.n} className="cell" aria-current={on ? "step" : undefined} tabIndex={on ? 0 : -1} onClick={() => setStep(s.n)}>
             <span className="vh">Step {pad(s.n)}, {s.name}. Before {STATUS[a].word}, after {STATUS[b].word}.</span>
             <span className="cn" aria-hidden="true">{pad(s.n)} {s.short}</span>
-            <span className="th"><Shot run={pair.a} step={x} side="A" thumb /><Shot run={pair.b} step={y} side="B" thumb /></span>
+            <span className="th"><Shot run={pair.a} step={x} side="A" thumb eager /><Shot run={pair.b} step={y} side="B" thumb eager /></span>
             <span className="cr" aria-hidden="true"><span className={a}>A {STATUS[a].glyph}</span><span className={b}>B {STATUS[b].glyph}{b === "pass" ? "" : ` ${STATUS[b].word.replace(" pass", "")}`}</span></span>
           </button>;
         })}
@@ -340,7 +345,12 @@ export function Workspace({ url }: { url: URL }) {
             <Lanes run={pair.a} step={sa} side="A" n={step} /><Lanes run={pair.b} step={sb} side="B" n={step} />
           </div></div> : <div id="listwrap">
             <p className="lnote">{reduced && !small ? "Reduced motion is on, so the static frame list is shown first. " : ""}Static frame list: every step with both frames and its events, no slider.</p>
-            <ol id="list">{ref.steps.map((s) => {
+            <ol id="list">
+              {folded > 0 && <li className="row fold"><button className="rh" aria-expanded={false} onClick={() => { setShowPassed(true); say(`Showing all ${count} steps.`); }}>
+                <span className="mini"><Shot run={pair.a} step={pair.a?.steps[0]} side="A" thumb /><Shot run={pair.b} step={pair.b?.steps[0]} side="B" thumb /></span>
+                <span className="rt"><span>{folded} steps passed</span><small>{pad(1)} to {pad(folded)} · A {STATUS.pass.glyph} pass · B {STATUS.pass.glyph} pass on each</small></span>
+              </button></li>}
+              {ref.steps.filter((s) => s.n > folded).map((s) => {
               const x = pair.a?.steps[s.n - 1], y = pair.b?.steps[s.n - 1], a = statusOf(x), b = statusOf(y), me = s.n === step, on = me && open;
               return <li key={s.n} className={`row${me ? " sel" : ""}`} data-step={s.n}>
                 <h3><button className="rh" aria-expanded={on} aria-controls={`rb${s.n}`} onClick={() => (me ? setOpen(!open) : setStep(s.n))}>
