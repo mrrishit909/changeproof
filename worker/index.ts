@@ -19,7 +19,7 @@ const COOKIE = "cp_session";
 const DEMO_TTL_MS = 24 * 3600 * 1000;
 const MAX_DEMO_WORKSPACES = 400;   // refuse new demos beyond this until old ones expire
 const MAX_BODY = 16 * 1024;
-const APP_ROUTES = /^\/(|releases|compare|reports|activity)$/;
+const APP_ROUTES = /^\/(|releases|compare|reports|activity|pricing)$/;
 const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" };
 // The same policy public/_headers gives static files. The shell is rebuilt here, so it has to be set here too.
 const APP_CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
@@ -48,7 +48,7 @@ async function startSession(c: C, s: Session) {
   setCookie(c, COOKIE, await signSession(c.env.SESSION_SECRET!, s), {
     httpOnly: true, sameSite: "Lax", path: "/", maxAge: Math.floor((s.exp - Date.now()) / 1000), secure: new URL(c.req.url).protocol === "https:" });
 }
-const PUBLIC = (path: string) => path === "/api/demo/start" || path === "/api/imports";
+const PUBLIC = (path: string) => path === "/api/demo/start" || path === "/api/imports" || path === "/api/pilot-interest";
 
 const app = new Hono<App>();
 
@@ -88,6 +88,19 @@ app.post("/api/demo/start", async (c) => {
   await startSession(c, s);
   await auditRow(db, ws, m.id, "demo.start", ws);
   return c.json({ workspace_id: ws, member: m, counts, expires_at: new Date(exp).toISOString() }, 201);
+});
+
+/* ---------- pilot interest: one public write, stored privately. Nothing serves this table back. ---------- */
+
+const MAX_PILOT_ROWS = 5000;   // ponytail: a flat cap instead of rate limiting; add per-address limits if the form is abused
+app.post("/api/pilot-interest", async (c) => {
+  const b = await body(c, z.object({ email: z.string().trim().max(190).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/, "Enter an email address."), plan: z.enum(["team", "agency"]),
+    note: z.string().trim().max(500).optional(), consent: z.literal(true, "Consent is required to store your details.") }));
+  if (!b.ok) return b.res;
+  const db = d1(c.env.DB);
+  if (((await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM pilot_interest"))?.n ?? 0) >= MAX_PILOT_ROWS) return fail(c, 503, "list_full", "The pilot list is full for now. Nothing was stored.");
+  await db.run("INSERT INTO pilot_interest (at, email, plan, note, consent) VALUES (?,?,?,?,1)", now(), b.data.email, b.data.plan, b.data.note || null);
+  return c.json({ stored: true }, 201);
 });
 
 /* ---------- signed import: the runner's only way in. Authenticated by HMAC, not by a session. ---------- */

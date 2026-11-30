@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { ApiError, api, useApi, type SessionInfo } from "./api";
 import { Landing } from "./Landing";
-import { Activity, NotFound, Releases, Reports } from "./Pages";
+import { Activity, NotFound, Pricing, Releases, Reports } from "./Pages";
 import { Workspace } from "./Workspace";
 
 /* ---------- routing ---------- */
@@ -26,9 +26,9 @@ const AppCtx = createContext<Ctx>(null as never);
 export const useApp = () => useContext(AppCtx);
 
 export const SAMPLE = "/compare?before=2291&after=2304&vp=p&step=7";
-const NAV = [["/", "Overview"], ["/releases", "Releases"], ["/compare", "Comparison"], ["/reports", "Reports"], ["/activity", "Runs"]] as const;
+const NAV = [["/", "Overview"], ["/releases", "Releases"], ["/compare", "Comparison"], ["/reports", "Reports"], ["/activity", "Runs"], ["/pricing", "Pricing"]] as const;
 const TITLES: Record<string, string> = { "/": "ChangeProof: the same journey, before and after a release", "/releases": "Releases · ChangeProof", "/compare": "Compare builds · ChangeProof",
-  "/reports": "Release reports · ChangeProof", "/activity": "Runs and activity · ChangeProof" };
+  "/reports": "Release reports · ChangeProof", "/activity": "Runs and activity · ChangeProof", "/pricing": "Pricing (a hypothesis) · ChangeProof" };
 
 // Shown by any screen that needs a workspace when there is none yet. Starting the sample is always an explicit act.
 export function Gate({ children }: { children: ReactNode }) {
@@ -89,7 +89,7 @@ function App() {
             {NAV.map(([to, label]) => <Link key={to} to={to === "/compare" && path !== "/compare" ? SAMPLE : to} aria-current={path === to ? "page" : undefined}>{label}</Link>)}
           </nav>
         </header>
-        {session && path !== "/" && (
+        {session && path !== "/" && path !== "/pricing" && (
           <div className="demo">
             <span className="mono">{session.workspace.kind === "demo" ? "Sample workspace, fictional data" : session.workspace.name}</span>
             <label><span>Acting as</span>
@@ -104,7 +104,7 @@ function App() {
       </div>
       <main id="main" className={path === "/compare" ? "ws" : undefined}>
         {path === "/" ? <Landing /> : path === "/releases" ? <Gate><Releases /></Gate> : path === "/compare" ? <Gate><Workspace url={url} /></Gate>
-          : path === "/reports" ? <Gate><Reports url={url} /></Gate> : path === "/activity" ? <Gate><Activity /></Gate> : <NotFound />}
+          : path === "/reports" ? <Gate><Reports url={url} /></Gate> : path === "/activity" ? <Gate><Activity /></Gate> : path === "/pricing" ? <Pricing /> : <NotFound />}
       </main>
       {known && path !== "/compare" && path !== "/" && <div className="wrap"><footer className="note">Fernhill Supply is a fictional fixture shop built for this sample. Its builds, commits and people are synthetic. The frames and results are real output of the runner in this repository.</footer></div>}
       <div className="vh" role="status" aria-live="polite">{live}</div>
