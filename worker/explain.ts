@@ -89,11 +89,11 @@ const b64 = (bytes: Uint8Array) => { let bin = ""; for (let i = 0; i < bytes.len
 // The live request body: the redacted text first, then at most two frames. Frames are the runner's CSS-pixel captures
 // (already downscaled from device pixels, with sensitive fields masked); one over the size limit is left out, not resized.
 export function userBlocks(text: string, frames: { ref: FrameRef; bytes: Uint8Array | null }[]) {
-  const blocks: ({ type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: "image/png"; data: string } })[] = [{ type: "text", text }];
+  const blocks: ({ type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: "image/webp"; data: string } })[] = [{ type: "text", text }];
   const sent: string[] = [];
   for (const f of frames.slice(0, 2)) {
     if (!f.bytes || f.bytes.length > MAX_IMAGE_BYTES) continue;
-    blocks.push({ type: "text", text: `Frame ${f.ref.frame_id} (${f.ref.side} build):` }, { type: "image", source: { type: "base64", media_type: "image/png", data: b64(f.bytes) } });
+    blocks.push({ type: "text", text: `Frame ${f.ref.frame_id} (${f.ref.side} build):` }, { type: "image", source: { type: "base64", media_type: "image/webp", data: b64(f.bytes) } });
     sent.push(f.ref.frame_id);
   }
   return { blocks, sent };

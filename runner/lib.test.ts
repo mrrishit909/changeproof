@@ -46,3 +46,13 @@ describe("only a reviewed journey runs", () => {
     expect(r.reviewed_commit).toMatch(/^[0-9a-f]{7,40}$/);
   });
 });
+
+describe("walkthrough", () => {
+  it("the standalone file is the served page with its assets inlined, and makes no network request", async () => {
+    // @ts-expect-error plain .mjs build script, no types
+    const { standalone } = await import("../scripts/build-walkthrough.mjs");
+    const file = readFileSync(new URL("../walkthrough/standalone.html", import.meta.url), "utf8");
+    expect(file).toBe(standalone());
+    expect(file).not.toMatch(/https?:\/\/|fetch\(|XMLHttpRequest|WebSocket|localStorage|<link|src=/);
+  });
+});

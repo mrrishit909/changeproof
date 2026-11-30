@@ -44,7 +44,23 @@ function buildMeta(targetKind: string, build: string): Bundle["build"] {
     committed_on: env("CHANGEPROOF_COMMITTED_ON", /^\d{4}-\d{2}-\d{2}$/), message: redactText(process.env.CHANGEPROOF_COMMIT_MESSAGE ?? "", 200), change_summary: redactText(process.env.CHANGEPROOF_CHANGE_SUMMARY ?? "", 1500) };
 }
 
-async function runOne(browser: Browser, target: { key: string; origin: string; kind: string }, job: Job): Promise<Result> {
+// Stored frames are bounded: downscaled to at most max_frame_width CSS pixels and encoded as WebP on a blank page
+// of the runner's own browser. That page has no network access and receives nothing but the screenshot bytes.
+type Shrink = (png: Buffer) => Promise<Buffer>;
+async function makeShrink(browser: Browser): Promise<Shrink> {
+  const ctx = await browser.newContext();
+  await ctx.route("**/*", (r) => r.abort("blockedbyclient"));
+  const page = await ctx.newPage();
+  return async (png) => Buffer.from(await page.evaluate(async ([data, maxW, q]) => {
+    const i = new Image(); i.src = `data:image/png;base64,${data}`; await i.decode();
+    const w = Math.min(maxW as number, i.naturalWidth), c = document.createElement("canvas");
+    c.width = w; c.height = Math.round((i.naturalHeight * w) / i.naturalWidth);
+    const x = c.getContext("2d")!; x.imageSmoothingQuality = "high"; x.drawImage(i, 0, 0, c.width, c.height);
+    return c.toDataURL("image/webp", q as number).split(",")[1]!;
+  }, [png.toString("base64"), config.max_frame_width, config.frame_quality] as const), "base64");
+}
+
+async function runOne(browser: Browser, target: { key: string; origin: string; kind: string }, job: Job, shrink: Shrink): Promise<Result> {
   const p = PROFILES[job.profile];
   const meta = buildMeta(target.kind, job.build);
   const context = await browser.newContext({ viewport: { width: p.width, height: p.height }, deviceScaleFactor: p.dpr, hasTouch: p.touch, isMobile: p.touch, locale: "en-GB", timezoneId: "UTC" });
@@ -73,9 +89,10 @@ async function runOne(browser: Browser, target: { key: string; origin: string; k
 
   const snap = async (id: string): Promise<Frame | null> => {
     const png = await page.screenshot({ type: "png", scale: "css", animations: "disabled", mask: [page.locator("[data-sensitive]")], maskColor: "#8A8F96" });
-    if (png.length > config.max_frame_bytes) { cur.console.push({ level: "runner", text: `frame ${id} not kept: ${png.length} bytes is over the ${config.max_frame_bytes} byte limit` }); return null; }
-    frames.set(id, png);
-    return { id, sha256: createHash("sha256").update(png).digest("hex"), bytes: png.length };
+    const img = await shrink(png);
+    if (img.length > config.max_frame_bytes) { cur.console.push({ level: "runner", text: `frame ${id} not kept: ${img.length} bytes is over the ${config.max_frame_bytes} byte limit` }); return null; }
+    frames.set(id, img);
+    return { id, sha256: createHash("sha256").update(img).digest("hex"), bytes: img.length };
   };
   for (const [i, def] of journey.steps.entries()) {
     const step = (cur = steps[i]!);
@@ -174,14 +191,14 @@ async function main() {
   const stop = target.kind === "fixture" ? await ensureFixture(target.origin) : () => {};
   const browser = await chromium.launch();
   let results: Result[];
-  try { results = await pool(jobs, config.concurrency, (j) => runOne(browser, target, j)); }
+  try { const shrink = await makeShrink(browser); results = await pool(jobs, config.concurrency, (j) => runOne(browser, target, j, shrink)); }
   finally { await browser.close(); stop(); }
 
   if (args.evidenceSet) {
     const runs = results.map(({ bundle, frames }) => {
       const dir = new URL(`public/evidence/${bundle.run_id}/`, root);
       rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
-      for (const [id, png] of frames) writeFileSync(new URL(`${id}.png`, dir), png);
+      for (const [id, img] of frames) writeFileSync(new URL(`${id}.webp`, dir), img);
       const body = JSON.stringify(bundle);
       return { body, signature: signBody(body, DEMO_IMPORT_KEY) };
     });
@@ -190,14 +207,14 @@ async function main() {
       note: "Real output of runner/run.ts --evidence-set against the owned fixture app. Each body is the exact signed text; frames are in public/evidence/. Signed with the public demo key in shared/demo-key.ts, which only the demo seed accepts.",
       generated_at: new Date().toISOString(), frame_count: results.reduce((n, r) => n + allFrames(r.bundle).length, 0), frame_bytes: bytes, runs }, null, 1) + "\n");
     for (const r of results) console.log(line(r.bundle));
-    console.log(`evidence set: ${results.length} runs, ${results.reduce((n, r) => n + r.frames.size, 0)} frames, ${bytes} bytes of PNG`);
+    console.log(`evidence set: ${results.length} runs, ${results.reduce((n, r) => n + r.frames.size, 0)} frames, ${bytes} bytes of WebP`);
     return;
   }
   for (const { bundle, frames } of results) {
     console.log(line(bundle));
     const dir = new URL(`runner/out/${bundle.run_id}/`, root);
     mkdirSync(dir, { recursive: true });
-    for (const [id, png] of frames) writeFileSync(new URL(`${id}.png`, dir), png);
+    for (const [id, img] of frames) writeFileSync(new URL(`${id}.webp`, dir), img);
     const secret = importTo?.secret ?? process.env.CHANGEPROOF_IMPORT_SECRET;
     // Frames travel inside the signed body so the signature covers the pixels as well as the results.
     const inline = (f: Frame | null | undefined) => (f ? { ...f, data: frames.get(f.id)!.toString("base64") } : f);

@@ -75,7 +75,7 @@ export async function loadRuns(db: Sql, ws: string, builds?: string[]): Promise<
   const blobs = new Set((await db.all<{ k: string }>("SELECT run_id || '/' || frame_id AS k FROM frame_blobs WHERE workspace_id = ?", ws)).map((b) => b.k));
   return rows.map((r) => {
     const b = JSON.parse(r.bundle) as Bundle;
-    for (const f of allFrames(b)) f.url = blobs.has(`${b.run_id}/${f.id}`) ? `/api/frames/${b.run_id}/${f.id}` : `/evidence/${b.run_id}/${f.id}.png`;
+    for (const f of allFrames(b)) f.url = blobs.has(`${b.run_id}/${f.id}`) ? `/api/frames/${b.run_id}/${f.id}` : `/evidence/${b.run_id}/${f.id}.webp`;
     return { ...b, imported_at: r.imported_at, bundle_sha256: r.bundle_sha256 };
   });
 }
@@ -201,7 +201,7 @@ export async function journeysView(db: Sql, ws: string, env: { OWNED_PREVIEW_ORI
     run_count: used?.n ?? 0, last_run_at: used?.last ?? null, runs_from_other_source: stale?.n ?? 0 }],
     targets: [...Object.entries(runnerConfig.targets).map(([key, t]) => ({ key, kind: t.kind, origin: t.origin, where: "runner/config.json" })),
       ...(env.OWNED_PREVIEW_ORIGIN ? [{ key: "preview", kind: "owned-preview", origin: env.OWNED_PREVIEW_ORIGIN, where: "server setting OWNED_PREVIEW_ORIGIN (imports)" }] : [])],
-    limits: { concurrency: runnerConfig.concurrency, max_attempts: runnerConfig.max_attempts, action_timeout_ms: runnerConfig.action_timeout_ms, assert_timeout_ms: runnerConfig.assert_timeout_ms, max_frame_bytes: runnerConfig.max_frame_bytes, retention_days: runnerConfig.retention_days } };
+    limits: { concurrency: runnerConfig.concurrency, max_attempts: runnerConfig.max_attempts, action_timeout_ms: runnerConfig.action_timeout_ms, assert_timeout_ms: runnerConfig.assert_timeout_ms, max_frame_bytes: runnerConfig.max_frame_bytes, max_frame_width: runnerConfig.max_frame_width, retention_days: runnerConfig.retention_days } };
 }
 
 /* ---------- triage: a person's state on a failed or flaky step. It is a note, never a result. ---------- */

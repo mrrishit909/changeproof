@@ -10,5 +10,7 @@
   "action_timeout_ms": 2000,
   "assert_timeout_ms": 1500,
   "max_frame_bytes": 200000,
+  "max_frame_width": 960,
+  "frame_quality": 0.8,
   "retention_days": 14
 }

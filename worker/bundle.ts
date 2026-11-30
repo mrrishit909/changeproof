@@ -57,7 +57,8 @@ function sameText(a: string, b: string): boolean {   // constant time for equal 
 export function base64Bytes(s: string): Uint8Array | null {
   try { const bin = atob(s); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; } catch { return null; }
 }
-const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+// A WebP file: "RIFF" <size> "WEBP".
+const isWebp = (b: Uint8Array) => b.length > 12 && [0x52, 0x49, 0x46, 0x46].every((v, i) => b[i] === v) && [0x57, 0x45, 0x42, 0x50].every((v, i) => b[8 + i] === v);
 
 export class ImportRefused extends Error {
   constructor(public status: 400 | 401 | 409 | 422, public code: string, message: string) { super(message); }
@@ -94,7 +95,7 @@ export async function importBundle(db: Sql, ws: string, raw: string, signatureHe
       if (f.id !== want) throw new ImportRefused(400, "malformed", `Frame ID ${f.id} does not belong to step ${s.n} of this run.`);
       if (f.data === undefined) continue;
       const bytes = base64Bytes(f.data);
-      if (!bytes || bytes.length !== f.bytes || bytes.length > MAX_FRAME_BYTES || !PNG.every((v, i) => bytes[i] === v)) throw new ImportRefused(400, "bad_frame", `Frame ${f.id} is not a PNG of the stated size (limit ${MAX_FRAME_BYTES} bytes).`);
+      if (!bytes || bytes.length !== f.bytes || bytes.length > MAX_FRAME_BYTES || !isWebp(bytes)) throw new ImportRefused(400, "bad_frame", `Frame ${f.id} is not a WebP image of the stated size (limit ${MAX_FRAME_BYTES} bytes).`);
       if ((await sha256Bytes(bytes)) !== f.sha256) throw new ImportRefused(400, "bad_frame", `Frame ${f.id} does not match its SHA-256.`);
       blobs.push({ id: f.id, sha256: f.sha256, bytes: bytes.length, data: f.data });
     }
