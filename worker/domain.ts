@@ -3,9 +3,12 @@ import { z } from "zod";
 import evidenceFile from "../fixtures/evidence.json";
 import recorded from "../fixtures/recorded-explanations.json";
 import { DEMO_IMPORT_KEY } from "../shared/demo-key.ts";
-import { gate, notComparable, pairProfiles, tally, type Bundle, type Gate, type Pair } from "../shared/verdict.ts";
+import runnerConfig from "../runner/config.json";
+import { journey as checkoutJourney } from "../runner/journeys/guest-checkout.ts";
+import reviews from "../runner/journeys/reviews.json";
+import { allFrames, gate, notComparable, pairProfiles, stepId, stepStatus, tally, type Bundle, type Gate, type Pair } from "../shared/verdict.ts";
 import { importBundle } from "./bundle";
-import { PROMPT_VERSION, EXPLAIN_SYSTEM, Explanation, MAX_OUTPUT_TOKENS, buildEvidence, checkExplanation, type Sent } from "./explain";
+import { PROMPT_VERSION, EXPLAIN_SYSTEM, Explanation, MAX_OUTPUT_TOKENS, buildEvidence, checkExplanation, userBlocks, type Sent } from "./explain";
 import type { d1 } from "./lib";
 import { PaidCallRefused, meteredClaude } from "./meter";
 
@@ -29,7 +32,7 @@ const MEMBERS = [
   { id: "m-thandiwe", display_name: "Thandiwe Mokoena-Larsen", email: "thandiwe@fernhill.test", role: "owner" },
   { id: "m-client", display_name: "Bartholomew Achterberg (client, read only)", email: null, role: "reader" },
 ];
-const WS_TABLES = ["audit_events", "reports", "jobs", "frame_blobs", "runs", "releases", "members"];
+const WS_TABLES = ["audit_events", "reports", "jobs", "triage", "frame_blobs", "runs", "releases", "members"];
 
 export async function wipeWorkspace(db: Sql, ws: string, andWorkspace = false) {
   for (const t of WS_TABLES) await db.run(`DELETE FROM ${t} WHERE workspace_id = ?`, ws);
@@ -53,7 +56,7 @@ export async function seedDemo(db: Sql, ws: string): Promise<Record<string, numb
   // The baseline was signed off before the sample begins. Its results are the imported ones like any other build.
   await db.run("UPDATE releases SET decision = 'approved', decided_by = 'm-oluwaseun', decided_name = ?, decided_at = '2026-11-24T16:20:00.000Z', decision_reason = ?, version = 2 WHERE workspace_id = ? AND build_id = '2291'",
     MEMBERS[0]!.display_name, "All 16 assertions passed on desktop-1280 and phone-390.", ws);
-  return { members: MEMBERS.length, releases: 2, runs: runs.length, frames: EVIDENCE.filter((e) => ["2291", "2304"].includes(e.head.build.id)).reduce((n, e) => n + e.head.steps.filter((s) => s.frame).length, 0) };
+  return { members: MEMBERS.length, releases: 2, runs: runs.length, frames: EVIDENCE.filter((e) => ["2291", "2304"].includes(e.head.build.id)).reduce((n, e) => n + allFrames(e.head).length, 0) };
 }
 
 /* ---------- views ---------- */
@@ -72,7 +75,7 @@ export async function loadRuns(db: Sql, ws: string, builds?: string[]): Promise<
   const blobs = new Set((await db.all<{ k: string }>("SELECT run_id || '/' || frame_id AS k FROM frame_blobs WHERE workspace_id = ?", ws)).map((b) => b.k));
   return rows.map((r) => {
     const b = JSON.parse(r.bundle) as Bundle;
-    for (const s of b.steps) if (s.frame) s.frame.url = blobs.has(`${b.run_id}/${s.frame.id}`) ? `/api/frames/${b.run_id}/${s.frame.id}` : `/evidence/${b.run_id}/${s.frame.id}.png`;
+    for (const f of allFrames(b)) f.url = blobs.has(`${b.run_id}/${f.id}`) ? `/api/frames/${b.run_id}/${f.id}` : `/evidence/${b.run_id}/${f.id}.png`;
     return { ...b, imported_at: r.imported_at, bundle_sha256: r.bundle_sha256 };
   });
 }
@@ -129,7 +132,9 @@ export async function compareView(db: Sql, who: Who, before: string, after: stri
 class JobFailure extends Error { constructor(public code: string, public detail?: object) { super(code); } }
 
 // test.output stands in for the recorded answer so tests can push a hostile or malformed one through the real gate.
-export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string }, ws: string, id: string, test?: { output: unknown }): Promise<void> {
+// loadFrame fetches a frame's bytes for the live request (D1 blob or static asset); without it no pixels are sent.
+export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_MODEL?: string }, ws: string, id: string, test?: { output: unknown } | null,
+  loadFrame?: (run: string, frame: string) => Promise<Uint8Array | null>): Promise<void> {
   const now = () => new Date().toISOString();
   if (await db.run("UPDATE jobs SET status = 'running', updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'queued'", now(), ws, id) !== 1) return;
   const job = (await getJob(db, ws, id))!;
@@ -158,10 +163,13 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
         runId = `recorded:${id}`; model = recorded.model;
       } else {
         runId = `${ws}:${id}`; model = env.CLAUDE_MODEL ?? DEFAULT_MODEL;
+        // ev.user is already redacted text. Pixels are added only now, from frames the runner masked and bounded.
+        const body = userBlocks(ev.user, await Promise.all(ev.images.map(async (ref) => ({ ref, bytes: loadFrame ? await loadFrame(ref.run_id, ref.frame_id) : null }))));
+        ev.sent.image_frame_ids = body.sent;
         let timer: ReturnType<typeof setTimeout> | undefined;
         // A timeout fails the job here. The ledger keeps the reservation until the call settles or a person reconciles it.
         const r = await Promise.race([
-          meteredClaude(env, db, { runId, purpose: "explain", model, promptVersion: PROMPT_VERSION, system: EXPLAIN_SYSTEM, user: ev.user, schema: Explanation, maxTokens: MAX_OUTPUT_TOKENS }),
+          meteredClaude(env, db, { runId, purpose: "explain", model, promptVersion: PROMPT_VERSION, system: EXPLAIN_SYSTEM, user: body.blocks, schema: Explanation, maxTokens: MAX_OUTPUT_TOKENS }),
           new Promise<never>((_, no) => { timer = setTimeout(() => no(new JobFailure("timeout")), LIVE_TIMEOUT_MS); }),
         ]).finally(() => clearTimeout(timer));
         if (!r.ok) throw new JobFailure(r.reason);
@@ -179,4 +187,37 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
     await db.run("UPDATE jobs SET status = 'failed', error = ?, result = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'running'",
       code, e instanceof JobFailure && e.detail ? JSON.stringify(e.detail) : null, now(), ws, id);
   }
+}
+
+/* ---------- journeys: read only. The committed source and its review record are the only definition. ---------- */
+
+const selectors = (text: string) => [...new Set(text.match(/\[[a-z-]+=[^\]]+\]|#\/[a-z/-]+/g) ?? [])];
+export async function journeysView(db: Sql, ws: string, env: { OWNED_PREVIEW_ORIGIN?: string }) {
+  const j = checkoutJourney, r = reviews[j.id as "guest-checkout-1-item-card"];
+  const used = await db.first<{ n: number; last: string | null }>("SELECT COUNT(*) AS n, MAX(started_at) AS last FROM runs WHERE workspace_id = ? AND journey_id = ?", ws, j.id);
+  const stale = await db.first<{ n: number }>("SELECT COUNT(*) AS n FROM runs WHERE workspace_id = ? AND journey_id = ? AND json_extract(bundle, '$.journey.sha256') != ?", ws, j.id, r.sha256);
+  return { journeys: [{ id: j.id, name: j.name, version: r.version, file: r.file, sha256: r.sha256, reviewed_by: r.reviewed_by, reviewed_on: r.reviewed_on, reviewed_commit: r.reviewed_commit,
+    steps: j.steps.map((s, i) => ({ n: i + 1, name: s.name, action: s.action, assertion: s.assertion, selectors: selectors(`${s.action} ${s.assertion}`), measured_target: s.mark ?? null })),
+    run_count: used?.n ?? 0, last_run_at: used?.last ?? null, runs_from_other_source: stale?.n ?? 0 }],
+    targets: [...Object.entries(runnerConfig.targets).map(([key, t]) => ({ key, kind: t.kind, origin: t.origin, where: "runner/config.json" })),
+      ...(env.OWNED_PREVIEW_ORIGIN ? [{ key: "preview", kind: "owned-preview", origin: env.OWNED_PREVIEW_ORIGIN, where: "server setting OWNED_PREVIEW_ORIGIN (imports)" }] : [])],
+    limits: { concurrency: runnerConfig.concurrency, max_attempts: runnerConfig.max_attempts, action_timeout_ms: runnerConfig.action_timeout_ms, assert_timeout_ms: runnerConfig.assert_timeout_ms, max_frame_bytes: runnerConfig.max_frame_bytes, retention_days: runnerConfig.retention_days } };
+}
+
+/* ---------- triage: a person's state on a failed or flaky step. It is a note, never a result. ---------- */
+export type TriageRow = { run_id: string; step_n: number; state: "new" | "known" | "accepted_risk"; note: string | null; set_name: string | null; set_at: string | null; version: number };
+export async function triageRows(db: Sql, ws: string, run?: string) {
+  return db.all<TriageRow>("SELECT run_id, step_n, state, note, set_name, set_at, version FROM triage WHERE workspace_id = ?1 AND (?2 IS NULL OR run_id = ?2)", ws, run ?? null);
+}
+// Every step, in every imported run, that the runner recorded as failed or flaky. Untouched ones are "new".
+export async function triageList(db: Sql, ws: string) {
+  const runs = await loadRuns(db, ws), rows = await triageRows(db, ws);
+  const latest = new Map<string, string>();
+  for (const r of runs) latest.set(`${r.build.id}|${r.profile.id}`, r.run_id);   // runs arrive oldest first
+  return runs.flatMap((r) => r.steps.filter((s) => ["fail", "flaky"].includes(stepStatus(s.attempts))).map((s) => {
+    const t = rows.find((x) => x.run_id === r.run_id && x.step_n === s.n);
+    return { run_id: r.run_id, build_id: r.build.id, commit_sha: r.build.commit_sha, profile_id: r.profile.id, n: s.n, name: s.name, id: `${stepId(r, s.n)}.asr`, status: stepStatus(s.attempts),
+      error: s.attempts.find((a) => a.result === "fail")?.error ?? null, attempts: s.attempts.length, latest: latest.get(`${r.build.id}|${r.profile.id}`) === r.run_id,
+      state: t?.state ?? "new", note: t?.note ?? null, set_name: t?.set_name ?? null, set_at: t?.set_at ?? null, version: t?.version ?? 0 };
+  })).reverse();
 }

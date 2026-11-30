@@ -1,5 +1,5 @@
 // API and acceptance tests against the real Hono app, with node:sqlite standing in for D1.
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -76,7 +76,7 @@ describe("demo session and seed", () => {
     const s = await w.start();
     expect(s.setCookie).toMatch(/HttpOnly/i);
     expect(s.setCookie).toMatch(/SameSite=Lax/i);
-    expect(s.counts).toEqual({ members: 4, releases: 2, runs: 4, frames: 31 });
+    expect(s.counts).toEqual({ members: 4, releases: 2, runs: 4, frames: 36 });
     expect((await w.call("GET", "/api/session", s.cookie)).json).toMatchObject({ workspace: { kind: "demo" }, member: { id: "m-oluwaseun", role: "reviewer" }, analysis_mode: "recorded" });
     const rel = (await w.call("GET", "/api/releases", s.cookie)).json.releases;
     expect(rel.map((r: any) => [r.build_id, r.commit_sha, r.decision])).toEqual([["2304", "f3e08b2", null], ["2291", "a41c9e7", "approved"]]);
@@ -284,7 +284,7 @@ describe("the explanation step", () => {
     const first = await w.call("POST", "/api/explanations", s.cookie, req);
     expect([first.status, first.json.job.status, first.json.job.mode]).toEqual([202, "reviewable", "recorded"]);
     const result = JSON.parse(first.json.job.result);
-    expect(result).toMatchObject({ recorded: true, model: "recorded", prompt_version: "explain-v1", explanation: { outcome: "explained" }, sent: { profile: "phone-390" } });
+    expect(result).toMatchObject({ recorded: true, model: "recorded", prompt_version: "explain-v2", explanation: { outcome: "explained" }, sent: { profile: "phone-390" } });
     expect((await w.call("POST", "/api/explanations", s.cookie, req)).json).toMatchObject({ reused: true });
     expect(w.count("SELECT COUNT(*) AS n FROM jobs WHERE workspace_id = ?", s.ws)).toBe(1);
     expect(w.count("SELECT COUNT(*) AS n FROM ledger")).toBe(0);   // recorded mode never touches the spend ledger
@@ -434,20 +434,78 @@ describe("shareable sanitized report", () => {
   });
 });
 
+describe("run detail, triage and journeys", () => {
+  it("a run lists every attempt of a flaky or failed step with its own frame and timing", async () => {
+    const w = world(), s = await w.start();
+    const d = (await w.call("GET", "/api/runs/r-2304-d-01", s.cookie)).json.run as Bundle;
+    expect(d.steps[4]!.attempts.map((a) => [a.n, a.result, a.frame?.id, a.frame?.url, a.ms > 0])).toEqual([
+      [1, "fail", "2304-D-05.a1", "/evidence/r-2304-d-01/2304-D-05.a1.png", true], [2, "pass", "2304-D-05.a2", "/evidence/r-2304-d-01/2304-D-05.a2.png", true]]);
+    expect(d.steps[4]!.attempts[0]!.frame!.sha256).not.toBe(d.steps[4]!.attempts[1]!.frame!.sha256);   // the total had not updated yet in the first
+    expect(d.steps[0]!.attempts[0]!.frame).toBeNull();                                                  // a first-try pass keeps the step frame only
+    const p = (await w.call("GET", "/api/runs/r-2304-p-01", s.cookie)).json.run as Bundle;
+    expect(p.steps[6]!.attempts.map((a) => a.frame?.id)).toEqual(["2304-P-07.a1", "2304-P-07.a2", "2304-P-07.a3"]);
+    for (const f of ["2304-D-05.a1.png", "2304-D-05.a2.png"]) expect(readFileSync(new URL(`../public/evidence/r-2304-d-01/${f}`, import.meta.url)).length).toBeGreaterThan(1000);
+    expect((await w.call("GET", "/api/runs/r-2304-d-01", (await w.start()).cookie)).status).toBe(200);   // each workspace has its own copy
+    expect((await w.call("GET", "/api/runs/r-9999-x-01", s.cookie)).status).toBe(404);
+  });
+
+  it("triage is set only by an owner or reviewer, only on a recorded failure, is audited, and changes no result", async () => {
+    const w = world(), s = await w.start();
+    const list = async (cookie = s.cookie) => (await w.call("GET", "/api/triage", cookie)).json.items as any[];
+    expect((await list()).map((i) => [i.id, i.status, i.state, i.version, i.attempts])).toEqual([["2304-P-07.asr", "fail", "new", 0, 3], ["2304-D-05.asr", "flaky", "new", 0, 2]]);
+    const put = (cookie: string, run: string, n: number, body: object) => w.call("PUT", `/api/runs/${run}/steps/${n}/triage`, cookie, body);
+    expect((await put(await w.as(s.cookie, "m-client"), "r-2304-p-01", 7, { version: 0, state: "known" })).status).toBe(403);
+    expect((await put(s.cookie, "r-2304-p-01", 6, { version: 0, state: "known" })).json.error.code).toBe("not_a_failure");
+    expect((await put(s.cookie, "r-2304-p-01", 8, { version: 0, state: "known" })).json.error.code).toBe("not_a_failure");   // not reached is not triaged; its cause is step 07
+    expect((await put(s.cookie, "r-2304-p-01", 7, { version: 0, state: "accepted_risk" })).json.error.code).toBe("note_required");
+    expect((await put(s.cookie, "r-2304-p-01", 7, { version: 0, state: "fixed" })).status).toBe(400);
+    const known = await put(s.cookie, "r-2304-p-01", 7, { version: 0, state: "known", note: "promo bar, fix in 2305" });
+    expect(known.json.triage).toMatchObject({ state: "known", note: "promo bar, fix in 2305", set_name: "Oluwaseun Adebayo-Fitzgerald", version: 1 });
+    expect((await put(s.cookie, "r-2304-p-01", 7, { version: 0, state: "new" })).status).toBe(409);
+    const owner = await w.as(s.cookie, "m-thandiwe");
+    expect((await put(owner, "r-2304-p-01", 7, { version: 1, state: "accepted_risk", note: "shipping to desktop only this week" })).json.triage).toMatchObject({ state: "accepted_risk", set_name: "Thandiwe Mokoena-Larsen", version: 2 });
+    expect(w.events(s.ws).filter((e) => e === "triage.set")).toHaveLength(2);
+    // An accepted risk is a note. The runner's result and the approval gate are exactly as before.
+    const c = await w.compare(owner);
+    expect(c.gate.ok).toBe(false);
+    expect(c.gate.reasons).toContain("phone-390: assertion 2304-P-07.asr failed.");
+    expect((await w.call("POST", "/api/releases/2304/decision", owner, { version: 1, decision: "approved", baseline_build: "2291", reason: "accepted risk" })).json.error.code).toBe("not_approvable");
+    expect((await list())[0]).toMatchObject({ id: "2304-P-07.asr", status: "fail", state: "accepted_risk" });
+    expect(await list((await w.start()).cookie)).toMatchObject([{ state: "new" }, { state: "new" }]);   // another workspace sees none of it
+    await w.call("POST", "/api/demo/reset", s.cookie);
+    expect((await list()).map((i) => i.state)).toEqual(["new", "new"]);
+  });
+
+  it("journeys are read only: the view matches the committed source and review record, and nothing accepts a journey, target or script", async () => {
+    const w = world(), s = await w.start("owner");
+    const v = (await w.call("GET", "/api/journeys", s.cookie)).json;
+    const source = readFileSync(new URL("../runner/journeys/guest-checkout.ts", import.meta.url));
+    expect(v.journeys).toHaveLength(1);
+    expect(v.journeys[0]).toMatchObject({ id: "guest-checkout-1-item-card", version: 3, sha256: createHash("sha256").update(source).digest("hex"), reviewed_by: "Oluwaseun Adebayo-Fitzgerald", reviewed_commit: "46962b8", run_count: 4, runs_from_other_source: 0 });
+    expect(v.journeys[0].steps).toHaveLength(8);
+    expect(v.journeys[0].steps[6]).toMatchObject({ action: "click [data-test=continue]; click [data-test=pay]", selectors: ["[data-test=continue]", "[data-test=pay]"], measured_target: "[data-test=pay]" });
+    expect(v.targets).toEqual([{ key: "fixture", kind: "fixture", origin: FIXTURE_ORIGIN, where: "runner/config.json" }, { key: "preview", kind: "owned-preview", origin: null, where: "runner/config.json" }]);
+    for (const e of EVIDENCE) expect(e.head.journey.sha256).toBe(v.journeys[0].sha256);   // every committed run used exactly the reviewed source
+    for (const [m, path] of [["POST", "/api/journeys"], ["PUT", "/api/journeys/guest-checkout-1-item-card"], ["PATCH", "/api/journeys"], ["POST", "/api/targets"], ["POST", "/api/runs"]] as const)
+      expect((await w.call(m, path, s.cookie, { target: "https://example.com", script: "page.goto('https://example.com')" })).status).toBe(404);
+  });
+});
+
 describe("pilot interest", () => {
   it("stores a consenting request privately and offers no route that reads it back", async () => {
     const w = world(), s = await w.start("owner");
-    const ok = await w.call("POST", "/api/pilot-interest", undefined, { email: "lead@agency.example", plan: "agency", note: "12 client sites", consent: true });
+    const ok = await w.call("POST", "/api/pilot-interest", undefined, { email: "lead@agency.example", organisation: "Northgate Studio", plan: "agency", note: "12 client sites", consent: true });
     expect([ok.status, ok.json]).toEqual([201, { stored: true }]);
-    expect(w.raw.prepare("SELECT email, plan, note, consent FROM pilot_interest").all()).toEqual([{ email: "lead@agency.example", plan: "agency", note: "12 client sites", consent: 1 }]);
-    for (const bad of [{ email: "lead@agency.example", plan: "team" }, { email: "lead@agency.example", plan: "team", consent: false }, { email: "not-an-email", plan: "team", consent: true }, { email: "a@b.example", plan: "free", consent: true }])
+    expect(w.raw.prepare("SELECT email, organisation, plan, note, consent FROM pilot_interest").all()).toEqual([{ email: "lead@agency.example", organisation: "Northgate Studio", plan: "agency", note: "12 client sites", consent: 1 }]);
+    const o = { organisation: "Northgate Studio" };
+    for (const bad of [{ ...o, email: "lead@agency.example", plan: "team" }, { ...o, email: "lead@agency.example", plan: "team", consent: false }, { ...o, email: "not-an-email", plan: "team", consent: true }, { ...o, email: "a@b.example", plan: "free", consent: true }, { email: "a@b.example", plan: "team", consent: true }])
       expect((await w.call("POST", "/api/pilot-interest", undefined, bad)).status).toBe(400);
     expect(w.count("SELECT COUNT(*) AS n FROM pilot_interest")).toBe(1);
     expect(() => w.raw.exec("INSERT INTO pilot_interest (at, email, plan, consent) VALUES ('x','y@z.example','team',0)")).toThrow();
     // Not readable with or without a session, by any method, and it appears in no other response.
     for (const cookie of [undefined, s.cookie]) for (const m of ["GET", "DELETE", "PUT"]) expect([401, 404]).toContain((await w.call(m, "/api/pilot-interest", cookie)).status);
     for (const path of ["/api/activity", "/api/session", "/api/releases", "/api/reports"]) expect((await w.call("GET", path, s.cookie)).text).not.toContain("agency.example");
-    expect((await w.call("POST", "/api/pilot-interest", undefined, { email: "x@y.example", plan: "team", consent: true }, { Origin: "https://evil.example" })).status).toBe(403);
+    expect((await w.call("POST", "/api/pilot-interest", undefined, { ...o, email: "x@y.example", plan: "team", consent: true }, { Origin: "https://evil.example" })).status).toBe(403);
   });
 });
 
