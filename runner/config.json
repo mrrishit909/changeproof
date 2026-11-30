@@ -1,0 +1,14 @@
+{
+  "comment": "Reviewed allow-list. The runner opens only these origins and posts results only to these import origins. Nothing here is ever taken from a command line value, an issue, a request body or model text: the command line can only name a key.",
+  "targets": {
+    "fixture": { "origin": "http://127.0.0.1:8799", "kind": "fixture" },
+    "preview": { "origin": null, "kind": "owned-preview" }
+  },
+  "import_origins": { "local": "http://localhost:8789" },
+  "concurrency": 2,
+  "max_attempts": 3,
+  "action_timeout_ms": 2000,
+  "assert_timeout_ms": 1500,
+  "max_frame_bytes": 200000,
+  "retention_days": 14
+}
