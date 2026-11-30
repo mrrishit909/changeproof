@@ -1,0 +1,11 @@
+{
+  "note": "Review record. The runner refuses to run a journey whose source hash is not recorded here, so a journey changes only through a commit that also updates this file. reviewed_commit is the commit in which the reviewed source landed.",
+  "guest-checkout-1-item-card": {
+    "file": "runner/journeys/guest-checkout.ts",
+    "version": 3,
+    "sha256": "7e0e42e1ca4cd6df48fcfe2c4abc8e1e3e5ddd940ee8db74e6b62e86dac06130",
+    "reviewed_by": "Oluwaseun Adebayo-Fitzgerald",
+    "reviewed_on": "2026-11-20",
+    "reviewed_commit": "46962b8"
+  }
+}

@@ -1,9 +1,10 @@
 // The one place that turns runner records into a status, a tally, a pairing and a sign-off gate.
 // Used by the runner, the Worker and the frontend. Pure: no I/O, no model text, no dependencies.
 
-export type Attempt = { n: number; result: "pass" | "fail"; error: string | null; ms: number; at: string };
-export type Mark = { kind: "target" | "intercept"; label: string; x: number; y: number; w: number; h: number };
 export type Frame = { id: string; sha256: string; bytes: number; data?: string; url?: string };
+// frame: what the screen showed when this attempt ended. Kept for every attempt of a step that needed more than one.
+export type Attempt = { n: number; result: "pass" | "fail"; error: string | null; ms: number; at: string; frame?: Frame | null };
+export type Mark = { kind: "target" | "intercept"; label: string; x: number; y: number; w: number; h: number };
 export type Step = {
   n: number; name: string; short: string;
   action: { text: string; ms: number | null };
@@ -45,6 +46,7 @@ export function stepStatus(attempts: readonly Pick<Attempt, "result">[]): Status
 
 export const pad = (n: number) => String(n).padStart(2, "0");
 export const vpLetter = (profileId: string) => (profileId.startsWith("phone") ? "P" : "D");
+export const attemptFrameId = (b: { build: { id: string }; profile: { id: string } }, n: number, attempt: number) => `${stepId(b, n)}.a${attempt}`;
 export const stepId = (b: { build: { id: string }; profile: { id: string } }, n: number) => `${b.build.id}-${vpLetter(b.profile.id)}-${pad(n)}`;
 
 // Every ID a person or the model may cite for this run: frames that were captured, and each recorded event.
@@ -53,6 +55,7 @@ export function evidenceIds(b: Bundle): Set<string> {
   for (const s of b.steps) {
     const id = stepId(b, s.n);
     if (s.frame) ids.add(id);
+    for (const a of s.attempts) if (a.frame) ids.add(a.frame.id);
     ids.add(`${id}.act`).add(`${id}.asr`);
     s.console.forEach((_, i) => ids.add(`${id}.con${i + 1}`));
     s.network.forEach((_, i) => ids.add(`${id}.net${i + 1}`));
@@ -114,4 +117,8 @@ export function gate(pairs: Pair[], who: { role: string; email: string | null; n
     }
   }
   return { ok: reasons.length === 0, reasons, cautions };
+}
+
+export function allFrames(b: Bundle): Frame[] {
+  return b.steps.flatMap((s) => [...(s.frame ? [s.frame] : []), ...s.attempts.flatMap((a) => (a.frame ? [a.frame] : []))]);
 }
