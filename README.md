@@ -27,7 +27,7 @@ Open http://localhost:8789 and choose "Open this comparison". No sign-up: you ge
 |---|---|
 | `fixture-app/` | Owned static checkout with three builds chosen by `?build=`: 2291 passes, 2304 fixes a promo bar over the Pay button below 480 px, 2305 is the fix. |
 | `runner/` | Node and Playwright. Runs the one reviewed journey against allow-listed targets, keeps every attempt, redacts, signs. |
-| `fixtures/evidence.json`, `public/evidence/` | A real run of that runner: 6 runs (three builds at 1280x800 and 390x844), 47 PNG frames, 2.2 MB, plus 42 KB of signed bundles. Committed so the demo never depends on CI artifact storage. |
+| `fixtures/evidence.json`, `public/evidence/` | A real run of that runner: 6 runs (three builds at 1280x800 and 390x844), 52 PNG frames including one per attempt of each retried step, 2.5 MB, plus 43 KB of signed bundles. Committed so the demo never depends on CI artifact storage. |
 | `worker/` | Hono Worker: signed import, compare view, explanation job, decision gate, reports. |
 | `shared/verdict.ts` | Status, tally, pairing and the approval gate. Used by runner, Worker and frontend. |
 | `src/` | React frontend: the "cutting room" workspace. |
@@ -40,7 +40,7 @@ npm run runner -- --build 2305 --import local --workspace <workspace id>
 npm run evidence:runner                                      # regenerates the committed evidence set
 ```
 
-The runner starts the fixture app on 127.0.0.1:8799 if it is not already running. `--target` and `--import` take a key from `runner/config.json`, never a URL. `.github/workflows/runner.yml` runs the same command by manual trigger with fixed choice inputs; it has not been pushed or run.
+The runner starts the fixture app on 127.0.0.1:8799 if it is not already running. `--target` and `--import` take a key from `runner/config.json`, never a URL. `.github/workflows/runner.yml` runs the same command by manual trigger with fixed choice inputs, and `.github/workflows/ci.yml` runs typecheck, unit tests, build and the Chromium e2e with fixtures only. Neither has been pushed or run.
 
 ## Fixture mode and live mode
 
@@ -59,9 +59,9 @@ Acceptance cases by test name: "passing assertions stay passing when only cosmet
 ## Known limits
 
 - The hosted app cannot launch a browser. In the sample, "rerun" imports a committed result; a fresh run needs the local runner or the workflow.
-- The model receives text and runner-measured geometry, not pixels.
+- In live mode the model would receive redacted text, measured geometry and the failing frame pair as images. That request is covered by a mocked-client test only; it has never been sent.
 - One journey, one browser engine (Chromium) in the runner. Device profiles are emulated, not real devices.
 - Frames are PNG, at most 200 KB each. Imported frames are stored in D1 as base64.
-- No journey editor, pilot sign-in or deployment yet. `/pricing` states a price hypothesis (not on sale) and stores pilot interest, with consent, in a private table.
+- Journeys are read only by design (`/journeys`); they change through a reviewed commit that also updates `runner/journeys/reviews.json`. No pilot sign-in or deployment yet. `/pricing` states a price hypothesis (not on sale) and stores pilot interest, with consent, in a private table.
 
 Fonts: Barlow and IBM Plex Mono, self-hosted Latin subsets under the SIL Open Font License (`public/fonts/OFL.txt`).

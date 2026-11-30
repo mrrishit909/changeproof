@@ -15,6 +15,9 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 3) 
 - All text is untrusted: Zod on every body, 16 KB cap (3 MB for imports), React text rendering only, never `dangerouslySetInnerHTML`, CSP on static files, the app shell and the report.
 - `pilot_interest` is write-only from the web: one public POST that requires consent, and no route that reads it. Prices on `/pricing` are a hypothesis and say so.
 - Frames on screen at once (the selected pair, the strip) load eagerly and decode before paint; everything else is lazy. An e2e test checks they are painted in every mode.
+- A journey runs only if its source hash matches `runner/journeys/reviews.json`. The web app shows journeys and targets read only and has no route that accepts one.
+- Triage (`new`, `known`, `accepted_risk`) is a person's note on a recorded failure, set by owner or reviewer and audited. It never changes a result or opens the gate.
+- Live requests are built from redacted text first, then at most two masked frames under 300 KB. `worker/live.test.ts` mocks the client; nothing in the test suite reaches the network.
 - Recorded output is always labeled "Recorded example, not a live analysis". A missing key, timeout, refusal, truncation, malformed or uncited answer ends a job as `failed`.
 
 ## Run

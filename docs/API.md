@@ -15,7 +15,7 @@ Auth is a signed httpOnly `cp_session` cookie (SameSite=Lax), except where noted
 
 ## Pilot interest
 
-`POST /api/pilot-interest` `{ email, plan: "team" | "agency", note?, consent: true }`. Public, no session. 201 `{ stored: true }`; 400 without consent or with a malformed email; 503 `list_full` past 5,000 rows. Rows live in the private `pilot_interest` table (a row cannot exist without consent). No route of any kind reads the table back.
+`POST /api/pilot-interest` `{ email, organisation, plan: "team" | "agency", note?, consent: true }`. Public, no session. 201 `{ stored: true }`; 400 without consent or with a malformed email; 503 `list_full` past 5,000 rows. Rows live in the private `pilot_interest` table (a row cannot exist without consent). No route of any kind reads the table back.
 
 ## Signed import (the runner's only way in)
 
@@ -47,11 +47,20 @@ Audit events: `run.import`, `run.import_refused`.
 
 Pass, flaky, fail and not reached are never stored. Both the server and the client derive them from attempts with `stepStatus()`.
 
+## Journeys, run detail, triage
+
+| Method and path | Notes |
+|---|---|
+| `GET /api/journeys` | Read only. The committed journey (steps, action and assertion text, selectors, measured target), its review record (`reviewed_by`, `reviewed_on`, `reviewed_commit`, source `sha256`), the runner's allow-listed targets and limits. There is no write route for journeys, targets or scripts. |
+| `GET /api/runs/:id` | One imported run in full: every step, every attempt with its result, error, duration, start time and its own frame (`attempts[].frame`, kept for each attempt of a step that needed more than one), plus triage rows. |
+| `GET /api/triage` | Every failed or flaky step across imported runs with its triage state (`new` when untouched). |
+| `PUT /api/runs/:id/steps/:n/triage` `{ version, state: "new" | "known" | "accepted_risk", note? }` | Owner or reviewer (403 for reader). 422 `not_a_failure` unless the runner recorded that step as failed or flaky; 422 `note_required` for `accepted_risk` without a note; 409 on a stale `version` (0 when never triaged). Audit: `triage.set`. Triage never changes a result or the approval gate. |
+
 ## Jobs
 
 Both job endpoints take a client `idempotency_key` (8 to 64 URL-safe characters), return 202 `{ job, reused }`, and reuse the existing job for a repeated key or an identical job still in flight. Poll `GET /api/jobs/:id`. `POST /api/jobs/:id/cancel` cancels a queued or running job (409 `already_finished`). States: `queued`, `running`, `reviewable`, `failed`, `cancelled`.
 
-`POST /api/explanations` `{ idempotency_key, before_run, after_run }` (owner or reviewer). Code selects and redacts the evidence (`buildEvidence`), the model answers in the `Explanation` schema (prompt `explain-v1`), and `checkExplanation` rejects any answer citing an ID that does not exist. Result: `{ explanation, sent, before_run, after_run, run_id, model, prompt_version, recorded }`. Recorded mode feeds a committed answer through the same check and exists only for the committed runs. Failure codes: `unknown_evidence_id` (with `rejected_ids`), `uncited`, `malformed`, `no_recording`, `nothing_to_explain`, `not_comparable`, `no_key`, `cap_reached`, `kill_switch`, `stale_prices`, `prompt_too_large`, `timeout`, `refusal`, `truncated`, `provider_error`. A failed job never carries an explanation.
+`POST /api/explanations` `{ idempotency_key, before_run, after_run }` (owner or reviewer). Code selects and redacts the evidence (`buildEvidence`); in live mode the first failing step's frame pair (at most two PNG frames, each under 300 KB, already masked and captured at CSS pixels by the runner) is added as image blocks after the redacted text. The model answers in the `Explanation` schema (prompt `explain-v2`), and `checkExplanation` rejects any answer citing an ID that does not exist. Result: `{ explanation, sent, before_run, after_run, run_id, model, prompt_version, recorded }`. Recorded mode feeds a committed answer through the same check and exists only for the committed runs. Failure codes: `unknown_evidence_id` (with `rejected_ids`), `uncited`, `malformed`, `no_recording`, `nothing_to_explain`, `not_comparable`, `no_key`, `cap_reached`, `kill_switch`, `stale_prices`, `prompt_too_large`, `timeout`, `refusal`, `truncated`, `provider_error`. A failed job never carries an explanation.
 
 `POST /api/reruns` `{ idempotency_key, build: "2305" }` (demo only; 422 `runner_required` elsewhere). Imports the committed runs of the fixed build through the signed import.
 
