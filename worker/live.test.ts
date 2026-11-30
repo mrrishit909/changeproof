@@ -37,7 +37,7 @@ function world() {
   raw.exec("INSERT INTO workspaces (id, name, kind, created_at) VALUES ('pilot1', 'Pilot', 'pilot', '2026-11-29')");
   return { raw, db: d1(DB) };
 }
-const png = (run: string, frame: string) => new Uint8Array(readFileSync(new URL(`../public/evidence/${run}/${frame}.png`, import.meta.url)));
+const png = (run: string, frame: string) => new Uint8Array(readFileSync(new URL(`../public/evidence/${run}/${frame}.webp`, import.meta.url)));
 const answer = recorded.items["r-2291-p-01>r-2304-p-01"];
 
 describe("live explanation request (mocked client)", () => {
@@ -75,7 +75,7 @@ describe("live explanation request (mocked client)", () => {
     expect(blocks.map((b) => b.type)).toEqual(["text", "text", "image", "text", "image"]);
     expect([blocks[1].text, blocks[3].text]).toEqual(["Frame 2291-P-07 (before build):", "Frame 2304-P-07 (after build):"]);
     for (const [i, frame] of [[2, png("r-2291-p-01", "2291-P-07")], [4, png("r-2304-p-01", "2304-P-07")]] as const) {
-      expect(blocks[i].source).toMatchObject({ type: "base64", media_type: "image/png" });
+      expect(blocks[i].source).toMatchObject({ type: "base64", media_type: "image/webp" });
       const sent = Buffer.from(blocks[i].source.data, "base64");
       expect(sent.equals(Buffer.from(frame))).toBe(true);
       expect(sent.length).toBeLessThan(MAX_IMAGE_BYTES);

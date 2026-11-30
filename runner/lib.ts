@@ -6,7 +6,7 @@ export class RunnerRefusal extends Error {}
 export type Config = {
   targets: Record<string, { origin: string | null; kind: string }>;
   import_origins: Record<string, string>;
-  concurrency: number; max_attempts: number; action_timeout_ms: number; assert_timeout_ms: number; max_frame_bytes: number; retention_days: number;
+  concurrency: number; max_attempts: number; action_timeout_ms: number; assert_timeout_ms: number; max_frame_bytes: number; max_frame_width: number; frame_quality: number; retention_days: number;
 };
 export const MAX_CONCURRENCY = 4;
 export const PROFILES = {

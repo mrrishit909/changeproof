@@ -169,12 +169,12 @@ describe("signed import", () => {
     expect((await w.call("POST", "/api/imports", undefined, "x".repeat(3 * 1024 * 1024 + 10), { "X-ChangeProof-Workspace": s.ws, "X-ChangeProof-Signature": "sha256=" + "0".repeat(64) })).status).toBe(413);
     const noSecret = world({ IMPORT_SECRET: "" }), s3 = await noSecret.start();
     expect((await noSecret.post(s3.ws, body)).json.error.code).toBe("imports_disabled");
-    // A real PNG travels inside the signed body, is hash-checked, stored, and served only to its workspace.
-    const png = new Uint8Array(readFileSync(new URL("../public/evidence/r-2305-p-01/2305-P-01.png", import.meta.url)));
+    // A real frame travels inside the signed body, is hash-checked, stored, and served only to its workspace.
+    const png = new Uint8Array(readFileSync(new URL("../public/evidence/r-2305-p-01/2305-P-01.webp", import.meta.url)));
     const withPixels = JSON.stringify(clone("r-2305-p-01", (b) => { b.run_id = "r-2305-p-pixels"; b.steps[0]!.frame!.data = Buffer.from(png).toString("base64"); }));
     expect((await w.post(s.ws, withPixels)).json).toMatchObject({ duplicate: false, frames_stored: 1 });
     const img = await w.call("GET", "/api/frames/r-2305-p-pixels/2305-P-01", s.cookie);
-    expect([img.status, img.res.headers.get("content-type"), img.buf.length]).toEqual([200, "image/png", png.length]);
+    expect([img.status, img.res.headers.get("content-type"), img.buf.length]).toEqual([200, "image/webp", png.length]);
     expect((await w.call("GET", "/api/frames/r-2305-p-pixels/2305-P-01", (await w.start()).cookie)).status).toBe(404);
     expect(w.raw.prepare("SELECT bundle FROM runs WHERE run_id = 'r-2305-p-pixels'").get()).not.toMatchObject({ bundle: expect.stringContaining('"data"') });
   });
@@ -390,8 +390,8 @@ describe("shareable sanitized report", () => {
     // Sanitized: nothing about targets, console, network, emails or signatures.
     expect(pub.text).not.toMatch(/127\.0\.0\.1|@fernhill\.test|\/api\/promo|sha256=|PromoBar: fixed|Marguerite/);
     // Only frames named in the snapshot are served through the token.
-    expect((await w.call("GET", `${made.json.path}/frames/r-2304-p-01/2304-P-07.png`)).status).toBe(200);
-    expect((await w.call("GET", `${made.json.path}/frames/r-2304-p-01/2304-P-01.png`)).status).toBe(404);
+    expect((await w.call("GET", `${made.json.path}/frames/r-2304-p-01/2304-P-07.webp`)).status).toBe(200);
+    expect((await w.call("GET", `${made.json.path}/frames/r-2304-p-01/2304-P-01.webp`)).status).toBe(404);
     expect((await w.call("GET", `${made.json.path}/frames/r-2291-d-01/..%2F..%2Findex.html`)).status).toBe(404);
     // Later changes do not alter the snapshot.
     await w.call("POST", "/api/releases/2304/decision", s.cookie, { version: 2, decision: "none" });
@@ -402,7 +402,7 @@ describe("shareable sanitized report", () => {
     expect([z.status, z.res.headers.get("content-type")]).toEqual([200, "application/zip"]);
     expect(Array.from(z.buf.slice(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04]);
     const names = new TextDecoder("latin1").decode(z.buf);
-    for (const n of ["changeproof-report-2304/index.html", "changeproof-report-2304/report.json", "changeproof-report-2304/frames/2304-P-07.png", "changeproof-report-2304/frames/2291-P-07.png"]) expect(names).toContain(n);
+    for (const n of ["changeproof-report-2304/index.html", "changeproof-report-2304/report.json", "changeproof-report-2304/frames/2304-P-07.webp", "changeproof-report-2304/frames/2291-P-07.webp"]) expect(names).toContain(n);
     // Reader can list but not create or revoke; revocation and expiry both end the link with 410.
     const reader = await w.as(s.cookie, "m-client");
     expect((await w.call("POST", "/api/reports", reader, { idempotency_key: key("reader-report"), before: "2291", after: "2304" })).status).toBe(403);
@@ -411,7 +411,7 @@ describe("shareable sanitized report", () => {
     w.raw.exec("DROP TRIGGER reports_snapshot_immutable; UPDATE reports SET expires_at = '2020-01-01T00:00:00.000Z'");
     const expired = await w.call("GET", made.json.path);
     expect([expired.status, expired.text.includes("has expired")]).toEqual([410, true]);
-    expect((await w.call("GET", `${made.json.path}/frames/r-2304-p-01/2304-P-07.png`)).status).toBe(410);
+    expect((await w.call("GET", `${made.json.path}/frames/r-2304-p-01/2304-P-07.webp`)).status).toBe(410);
     const two = await w.call("POST", "/api/reports", s.cookie, { idempotency_key: key("report-two"), before: "2291", after: "2304" });
     expect((await w.call("POST", `/api/reports/${key("report-two")}/revoke`, s.cookie, {})).json).toEqual({ id: key("report-two"), state: "revoked" });
     expect((await w.call("POST", `/api/reports/${key("report-two")}/revoke`, s.cookie, {})).status).toBe(409);
@@ -439,12 +439,12 @@ describe("run detail, triage and journeys", () => {
     const w = world(), s = await w.start();
     const d = (await w.call("GET", "/api/runs/r-2304-d-01", s.cookie)).json.run as Bundle;
     expect(d.steps[4]!.attempts.map((a) => [a.n, a.result, a.frame?.id, a.frame?.url, a.ms > 0])).toEqual([
-      [1, "fail", "2304-D-05.a1", "/evidence/r-2304-d-01/2304-D-05.a1.png", true], [2, "pass", "2304-D-05.a2", "/evidence/r-2304-d-01/2304-D-05.a2.png", true]]);
+      [1, "fail", "2304-D-05.a1", "/evidence/r-2304-d-01/2304-D-05.a1.webp", true], [2, "pass", "2304-D-05.a2", "/evidence/r-2304-d-01/2304-D-05.a2.webp", true]]);
     expect(d.steps[4]!.attempts[0]!.frame!.sha256).not.toBe(d.steps[4]!.attempts[1]!.frame!.sha256);   // the total had not updated yet in the first
     expect(d.steps[0]!.attempts[0]!.frame).toBeNull();                                                  // a first-try pass keeps the step frame only
     const p = (await w.call("GET", "/api/runs/r-2304-p-01", s.cookie)).json.run as Bundle;
     expect(p.steps[6]!.attempts.map((a) => a.frame?.id)).toEqual(["2304-P-07.a1", "2304-P-07.a2", "2304-P-07.a3"]);
-    for (const f of ["2304-D-05.a1.png", "2304-D-05.a2.png"]) expect(readFileSync(new URL(`../public/evidence/r-2304-d-01/${f}`, import.meta.url)).length).toBeGreaterThan(1000);
+    for (const f of ["2304-D-05.a1.webp", "2304-D-05.a2.webp"]) expect(readFileSync(new URL(`../public/evidence/r-2304-d-01/${f}`, import.meta.url)).length).toBeGreaterThan(1000);
     expect((await w.call("GET", "/api/runs/r-2304-d-01", (await w.start()).cookie)).status).toBe(200);   // each workspace has its own copy
     expect((await w.call("GET", "/api/runs/r-9999-x-01", s.cookie)).status).toBe(404);
   });
