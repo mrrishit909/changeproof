@@ -1,4 +1,4 @@
-// copied from bidpilot@e96690c (ledger tests only; the span tests are left out because this product has no spans.ts)
+// copied from bidpilot@2ff7bc9 (ledger tests only; the span and "spine fixes" span tests are left out because this product has no spans.ts)
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";

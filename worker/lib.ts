@@ -1,4 +1,4 @@
-// copied from bidpilot@e96690c
+// copied from bidpilot@2ff7bc9
 // Small shared pieces: D1 adapter, signed session cookie, CSV, hashing.
 import type { Db } from "./meter";
 
@@ -40,7 +40,8 @@ export async function readSession(secret: string, cookie: string | undefined, no
   for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ sig.charCodeAt(i);
   if (diff) return null;
   try {
-    const s = JSON.parse(atob(body.replace(/-/g, "+").replace(/_/g, "/"))) as Session;
+    const bytes = Uint8Array.from(atob(body.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0));
+    const s = JSON.parse(new TextDecoder().decode(bytes)) as Session;
     return s.exp > now ? s : null;
   } catch { return null; }
 }
@@ -48,7 +49,7 @@ export async function readSession(secret: string, cookie: string | undefined, no
 // Spreadsheet formula injection: a cell starting with = + - @ tab or CR is prefixed with a quote.
 export function csvCell(v: unknown): string {
   let s = v == null ? "" : String(v);
-  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 export const csv = (rows: unknown[][]) => rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";

@@ -1,4 +1,4 @@
-// copied from bidpilot@e96690c
+// copied from bidpilot@2ff7bc9
 // The only module allowed to call the Anthropic SDK. Every paid call is
 // reserved against the ledger first and settled from response usage after.
 import Anthropic from "@anthropic-ai/sdk";
@@ -38,8 +38,14 @@ export async function reserve(db: Db, runId: string, nano: number, meta: { purpo
   } catch { throw new PaidCallRefused("ledger_unavailable"); }
   if (inserted !== 1) throw new PaidCallRefused("duplicate_run");
   // Atomic check-and-reserve: one statement, so concurrent requests cannot both pass.
-  const ok = await db.run(
-    "UPDATE budget SET reserved_nano = reserved_nano + ?1 WHERE id = 1 AND kill = 0 AND settled_nano + reserved_nano + ?1 <= cap_nano", nano);
+  let ok: number;
+  try {
+    ok = await db.run(
+      "UPDATE budget SET reserved_nano = reserved_nano + ?1 WHERE id = 1 AND kill = 0 AND settled_nano + reserved_nano + ?1 <= cap_nano", nano);
+  } catch {
+    await db.run("UPDATE ledger SET status = 'refused' WHERE run_id = ?", runId).catch(() => {});
+    throw new PaidCallRefused("ledger_unavailable");
+  }
   if (ok !== 1) {
     await db.run("UPDATE ledger SET status = 'refused' WHERE run_id = ?", runId);
     const b = await db.first<{ kill: number }>("SELECT kill FROM budget WHERE id = 1");
@@ -48,6 +54,8 @@ export async function reserve(db: Db, runId: string, nano: number, meta: { purpo
   await db.run("UPDATE ledger SET status = 'reserved' WHERE run_id = ?", runId);
 }
 
+// Two statements, budget first: the budget row is what enforcement reads. If the second fails, the ledger row stays
+// 'reserved' and shows up in reconciliation (rows not settled, released or refused), never as extra allowance.
 export async function settle(db: Db, runId: string, reservedNano: number, actualNano: number, u: { input: number; output: number; stop: string | null; requestId: string | null }) {
   await db.run("UPDATE budget SET reserved_nano = reserved_nano - ?, settled_nano = settled_nano + ? WHERE id = 1", reservedNano, actualNano);
   await db.run("UPDATE ledger SET status = 'settled', settled_nano = ?, input_tokens = ?, output_tokens = ?, stop_reason = ?, request_id = ? WHERE run_id = ?",
@@ -75,7 +83,7 @@ export type MeteredResult<T> =
 
 export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KEY?: string }, db: Db, a: {
   runId: string; purpose: string; model: string; promptVersion: string;
-  system: string; user: string; schema: S; maxTokens: number;
+  system: string; user: string | Anthropic.ContentBlockParam[]; schema: S; maxTokens: number;
 }): Promise<MeteredResult<z.infer<S>>> {
   if (!env.ANTHROPIC_API_KEY) throw new PaidCallRefused("no_key");
   if (pricesStale()) throw new PaidCallRefused("stale_prices");
