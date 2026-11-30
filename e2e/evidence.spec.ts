@@ -58,6 +58,28 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 7
     }
     if (w === 1440 || w === 390) {
       await page.goto("/releases"); await expect(page.locator(".rels li")).toHaveCount(2); await settle(page); await shot("releases");
+      // Operational states, each through the real code path: a slow response, a failed one with retry, and a list with nothing in it.
+      await page.route("**/api/compare*", async (r) => { await new Promise((ok) => setTimeout(ok, 1200)); await r.continue(); });
+      await page.goto("/compare?before=2291&after=2304&vp=p&step=7");
+      await expect(page.getByText("Loading the comparison")).toBeVisible();
+      await shot("state-loading");
+      await expect(page.getByRole("heading", { level: 1, name: "Guest checkout, 1 item, card payment" })).toBeVisible();
+      await page.unroute("**/api/compare*");
+      await page.route("**/api/compare*", (r) => r.abort());
+      await page.goto("/compare?before=2291&after=2304&vp=p&step=7");
+      await expect(page.getByRole("heading", { level: 1, name: "Comparison unavailable" })).toBeVisible();
+      await expect(page.getByText("The server could not be reached.")).toBeVisible();
+      await shot("state-error-retry");
+      await page.unroute("**/api/compare*");
+      await page.getByRole("button", { name: "Try again" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: "Guest checkout, 1 item, card payment" })).toBeVisible();
+      await page.goto("/reports?before=2291&after=2304");
+      await expect(page.getByText("No report has been shared from this workspace yet.")).toBeVisible();
+      await shot("state-empty");
+      await page.goto("/triage"); await expect(page.locator(".tri-list li")).toHaveCount(2); await shot("triage", true);
+      await page.goto("/run?id=r-2304-d-01#step-5"); await expect(page.locator('[data-attempt="2304-D-05.a2"]')).toBeVisible(); await shot("run-detail-flaky");
+      await page.goto("/run?id=r-2304-p-01"); await expect(page.locator('[data-attempt="2304-P-07.a3"]')).toBeAttached(); await shot("run-detail", true);
+      await page.goto("/journeys"); await expect(page.locator("[data-journey]")).toHaveCount(1); await shot("journeys", true);
       await page.goto("/reports?before=2291&after=2304");
       await page.getByRole("button", { name: "Create report link" }).click();
       await expect(page.locator("[data-report]")).toHaveCount(1);
@@ -69,7 +91,7 @@ for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [360, 7
       await page.goto("/pricing"); await expect(page.getByRole("heading", { level: 1, name: "Pricing" })).toBeVisible(); await shot("pricing", true);
       await page.goto("/no-such-page"); await shot("404");
     }
-    // A visitor with no session gets 401 from /api/session, and the 404 page is a real 404: both are expected.
-    expect(errors.filter((e) => !/status of (401|404)/.test(e))).toEqual([]);
+    // A visitor with no session gets 401 from /api/session, and the 404 page is a real 404: both are expected. So is the one request this test aborts on purpose.
+    expect(errors.filter((e) => !/status of (401|404)|ERR_FAILED/.test(e))).toEqual([]);
   });
 }
