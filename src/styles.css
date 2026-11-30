@@ -302,6 +302,19 @@ dialog[open]{animation:up .2s ease-out}
 .rels p{overflow-wrap:anywhere}
 .reps li{grid-template-columns:minmax(0,1fr) auto}
 .reps .acts{margin-top:0;justify-content:flex-end;align-items:center}
+.plans{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:8px}
+.plans li{background:var(--s);padding:20px;display:grid;gap:8px;align-content:start}
+.plans .n{font:600 40px/44px var(--sans)}
+.plans .n small{font:400 16px/24px var(--sans);color:var(--ash)}
+.plans p:last-child{color:var(--ash);max-width:30em}
+.pilot{display:grid;gap:6px;align-content:start;min-width:0}
+.pilot>label:not(.chk){font:500 13px/20px var(--sans);color:var(--ash);margin-top:6px}
+.pilot label span{font-weight:400}
+.pilot input[type=text],.pilot select{width:100%}
+.pilot .chk{align-items:start;margin:8px 0;font-weight:400}
+.pilot .chk input{margin-top:2px}
+.pilot .btn{justify-self:start}
+.row.fold .rt span{color:var(--ash)}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font:400 12px/16px var(--mono)}
 th,td{text-align:left;padding:8px 16px 8px 0;border-top:1px solid var(--line);vertical-align:top}
@@ -360,6 +373,8 @@ td.nm{font:400 14px/20px var(--sans)}
   .manifest{grid-template-columns:minmax(0,1fr);gap:0}
   .manifest dd{margin-bottom:8px}
   .page>h1{font-size:32px;line-height:36px}
+  .plans{grid-template-columns:minmax(0,1fr)}
+  .pilot .btn{width:100%}
   .pickf{padding:12px}
   .pickf label,.pickf select,.pickf .btn{width:100%}
   /* workspace: static frame list only, one-hand stepper */

@@ -16,6 +16,7 @@ export function altFor(run: Bundle, step: Step, side: Side): string {
 }
 
 // A captured frame at its true ratio, never cropped, with the runner's measured boxes drawn over it. zoom magnifies around a point.
+// eager: fetched at once and decoded before paint (the selected pair, the overview strip). Everything else is lazy.
 export function Shot({ run, step, side, marks = false, thumb = false, zoom = null, eager = false }: { run: Bundle | null; step: Step | undefined; side: Side; marks?: boolean; thumb?: boolean; zoom?: { x: number; y: number } | null; eager?: boolean }) {
   const w = run?.profile.width ?? 390, h = run?.profile.height ?? 844;
   const ratio: CSSProperties = { aspectRatio: `${w} / ${h}` };
@@ -27,7 +28,7 @@ export function Shot({ run, step, side, marks = false, thumb = false, zoom = nul
   const inner: CSSProperties | undefined = zoom ? { transform: "scale(2.5)", transformOrigin: `${zoom.x}% ${zoom.y}%` } : undefined;
   return <div className={`shot${thumb ? " thumb" : ""}${zoom ? " zoomed" : ""}`} style={ratio}>
     <div className="zin" style={inner}>
-      <img src={step.frame.url ?? `/evidence/${run.run_id}/${step.frame.id}.png`} alt={thumb ? "" : altFor(run, step, side)} width={w} height={h} loading={eager ? "eager" : "lazy"} decoding="async" draggable={false} />
+      <img src={step.frame.url ?? `/evidence/${run.run_id}/${step.frame.id}.png`} alt={thumb ? "" : altFor(run, step, side)} width={w} height={h} loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} />
       {marks && step.marks.map((m) => <i key={m.kind} className={`mk ${m.kind}`} style={{ left: pct(m.x, w), top: pct(m.y, h), width: pct(m.w, w), height: pct(m.h, h) }}><b>{m.label}</b></i>)}
     </div>
   </div>;

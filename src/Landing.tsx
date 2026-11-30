@@ -50,7 +50,7 @@ export function Landing() {
             return <a key={s.n} className={`lc${s.n === 7 ? " hot" : ""}`} href={SAMPLE.replace("step=7", `step=${s.n}`)} onClick={(e) => { e.preventDefault(); void open(s.n); }}>
               <span className="vh">Open step {pad(s.n)}, {s.name}. Before {STATUS[statusOf(A.steps[s.n - 1])].word}, after {STATUS[b].word}.</span>
               <span aria-hidden="true">{pad(s.n)} {s.short}</span>
-              <span className="lth"><Shot run={A} step={A.steps[s.n - 1]} side="A" thumb /><Shot run={B} step={s} side="B" thumb /></span>
+              <span className="lth"><Shot run={A} step={A.steps[s.n - 1]} side="A" thumb eager /><Shot run={B} step={s} side="B" thumb eager /></span>
               <span aria-hidden="true" className={b === "pass" ? "" : "f"}>B {STATUS[b].glyph} {STATUS[b].word}</span>
             </a>;
           })}
@@ -94,7 +94,7 @@ export function Landing() {
           <p className="n">$79 <small>per month, team</small></p>
           <p className="n">$199 <small>per month, agency, with client-branded reports</small></p>
           <p className="note">Planned pricing, not yet tested with buyers. Your own runner produces the frames, so the price does not grow with snapshot count.</p>
-          <p className="note"><Link to="/activity">How the runner and the signed import work</Link></p>
+          <p className="note"><Link to="/pricing">Pricing detail and pilot interest</Link> · <Link to="/activity">How the runner and the signed import work</Link></p>
         </div>
       </section>
       <footer className="note">Fernhill Supply is a fictional fixture shop built for this sample. Its builds, commits and people are synthetic. The frames, timings and results are real output of the runner in this repository ({tally(B).text} on the phone profile of build {B.build.id}). No explanation shown in the sample is a live analysis.</footer>
