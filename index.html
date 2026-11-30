@@ -12,11 +12,25 @@
 <meta name="twitter:card" content="summary">
 <meta name="theme-color" content="#16181B">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<!-- The first meaningful picture on the entry route is the step 07 pair; fetch it before the script runs. -->
+<link rel="preload" as="image" type="image/webp" href="/evidence/r-2304-p-01/2304-P-07.webp" fetchpriority="high">
+<link rel="preload" as="image" type="image/webp" href="/evidence/r-2291-p-01/2291-P-07.webp" fetchpriority="high">
 <link rel="preload" href="/fonts/barlow-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 </head>
 <body>
-<div id="root"></div>
+<!-- Static first paint of the entry route: the headline and the step 07 pair, in the same markup React renders a
+     moment later. It lets the largest element paint before the script arrives. React replaces it on mount. -->
+<div id="root"><!--hero--><div class="wrap"><header class="bar"><a class="wm" href="/"><i aria-hidden="true"></i>ChangeProof</a></header></div>
+<main><div class="wrap hero">
+<div class="hl"><p class="eyebrow">Sample run on an owned fixture app</p>
+<h1 class="big">The Pay button passed on build <code>2291</code>. On build <code>2304</code> a phone can't press it.</h1></div>
+<div class="sm"><p class="meta"><span class="ml"><span class="tag tA">A</span> before <b>a41c9e7</b> build <b>#2291</b> &nbsp; <span class="tag tB">B</span> after <b>f3e08b2</b> build <b>#2304</b></span><span class="ml">phone-390: Chromium, 390×844, DPR 3, touch</span></p>
+<div class="zoom"><div class="zp">
+<figure class="fr side-A"><figcaption><span><span class="tag tA">A</span> before</span><span>2291-P-07</span></figcaption><div class="shot ph390"><img src="/evidence/r-2291-p-01/2291-P-07.webp" alt="Frame 2291-P-07: Review and pay, before build 2291." width="390" height="844" fetchpriority="high"></div></figure>
+<figure class="fr side-B"><figcaption><span><span class="tag tB">B</span> after</span><span>2304-P-07</span></figcaption><div class="shot ph390"><img src="/evidence/r-2304-p-01/2304-P-07.webp" alt="Frame 2304-P-07: Review and pay, after build 2304." width="390" height="844" fetchpriority="high"></div></figure>
+</div></div></div>
+</div></main><!--/hero--></div>
 <noscript><p>ChangeProof needs JavaScript to open the sample comparison.</p></noscript>
 <script type="module" src="/src/main.tsx"></script>
 </body>

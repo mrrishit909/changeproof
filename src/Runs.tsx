@@ -101,7 +101,8 @@ export function RunDetail({ url }: { url: URL }) {
         <dt>limits</dt><dd>up to {r.runner.max_attempts} attempts per step, action timeout {r.runner.action_timeout_ms} ms, assertion timeout {r.runner.assert_timeout_ms} ms, {r.runner.blocked_requests} requests blocked for leaving the target</dd>
         <dt>stored bundle</dt><dd>sha256 {r.bundle_sha256.slice(0, 16)}, signature verified at import</dd>
       </dl>
-      <ol className="steps">{r.steps.map((s) => {
+      {(() => {
+        const one = (s: Bundle["steps"][number]) => {
         const st = stepStatus(s.attempts), sid = stepId(r, s.n), t = q.data!.triage.find((x) => x.step_n === s.n);
         return <li key={s.n} id={`step-${s.n}`}>
           <h2>{pad(s.n)} {s.name} <St status={st} /></h2>
@@ -116,7 +117,22 @@ export function RunDetail({ url }: { url: URL }) {
           {s.attempts.length > 1 && <p className="note">{s.attempts.length} attempts, all kept. The step's result is {STATUS[st].word}: {st === "flaky" ? "the last attempt passed after an earlier one failed" : "the last attempt failed"}.</p>}
           {(st === "fail" || st === "flaky") && <TriageControl runId={r.run_id} n={s.n} id={`${sid}.asr`} cur={t ?? { state: "new", note: null, set_name: null, set_at: null, version: 0 }} onDone={q.reload} />}
         </li>;
-      })}</ol>
+      };
+        // Lead with what needs a decision: failed and flaky steps first, then the ones never reached. Steps that
+        // simply passed on the first attempt all look alike, so they fold into one row.
+        const of = (k: Status[]) => r.steps.filter((s) => k.includes(stepStatus(s.attempts)));
+        const odd = of(["fail", "flaky"]), skipped = of(["skip"]), passed = of(["pass"]);
+        const wanted = Number(/^#step-(\d+)$/.exec(location.hash)?.[1] ?? 0);
+        return <>
+          {odd.length > 0 && <ol className="steps">{odd.map(one)}</ol>}
+          {skipped.length > 0 && <ol className="steps">{skipped.map(one)}</ol>}
+          {passed.length > 0 && (odd.length + skipped.length === 0 ? <ol className="steps">{passed.map(one)}</ol>
+            : <details className="passed" open={passed.some((s) => s.n === wanted)}>
+                <summary>{passed.length} {passed.length === 1 ? "step" : "steps"} passed on the first attempt <span>({passed.map((s) => pad(s.n)).join(", ")})</span></summary>
+                <ol className="steps">{passed.map(one)}</ol>
+              </details>)}
+        </>;
+      })()}
       <p className="note">{NOTE}</p>
     </>}
   </div>;
@@ -126,7 +142,7 @@ export function RunDetail({ url }: { url: URL }) {
 type JData = { journeys: { id: string; name: string; version: number; file: string; sha256: string; reviewed_by: string; reviewed_on: string; reviewed_commit: string; run_count: number; last_run_at: string | null; runs_from_other_source: number;
     steps: { n: number; name: string; action: string; assertion: string; selectors: string[]; measured_target: string | null }[] }[];
   targets: { key: string; kind: string; origin: string | null; where: string }[];
-  limits: { concurrency: number; max_attempts: number; action_timeout_ms: number; assert_timeout_ms: number; max_frame_bytes: number; retention_days: number } };
+  limits: { concurrency: number; max_attempts: number; action_timeout_ms: number; assert_timeout_ms: number; max_frame_bytes: number; max_frame_width: number; retention_days: number } };
 
 export function Journeys() {
   const q = useApi<JData>("/api/journeys");
@@ -159,7 +175,7 @@ export function Journeys() {
             <dt>browsers at once</dt><dd>{q.data.limits.concurrency} (hard ceiling 4)</dd>
             <dt>attempts per step</dt><dd>up to {q.data.limits.max_attempts}, every one kept</dd>
             <dt>timeouts</dt><dd>action {q.data.limits.action_timeout_ms} ms, assertion {q.data.limits.assert_timeout_ms} ms</dd>
-            <dt>frame size</dt><dd>PNG at CSS pixels, at most {Math.round(q.data.limits.max_frame_bytes / 1000)} KB each</dd>
+            <dt>frame size</dt><dd>WebP, at most {q.data.limits.max_frame_width} px wide and {Math.round(q.data.limits.max_frame_bytes / 1000)} KB each</dd>
             <dt>local output kept</dt><dd>{q.data.limits.retention_days} days (not enforced by code yet)</dd>
             <dt>to change any of this</dt><dd>edit runner/journeys/, runner/journeys/reviews.json or runner/config.json in a reviewed commit</dd>
           </dl>

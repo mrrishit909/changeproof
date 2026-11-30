@@ -17,7 +17,9 @@ export function altFor(run: Bundle, step: Step, side: Side): string {
 
 // A captured frame at its true ratio, never cropped, with the runner's measured boxes drawn over it. zoom magnifies around a point.
 // eager: fetched at once and decoded before paint (the selected pair, the overview strip). Everything else is lazy.
-export function Shot({ run, step, side, marks = false, thumb = false, zoom = null, eager = false }: { run: Bundle | null; step: Step | undefined; side: Side; marks?: boolean; thumb?: boolean; zoom?: { x: number; y: number } | null; eager?: boolean }) {
+// adopt: an <img> that index.html already painted for this frame. It is moved into place instead of being rendered
+// again, so the first paint of the entry route stays the largest paint.
+export function Shot({ run, step, side, marks = false, thumb = false, zoom = null, eager = false, adopt = null }: { run: Bundle | null; step: Step | undefined; side: Side; marks?: boolean; thumb?: boolean; zoom?: { x: number; y: number } | null; eager?: boolean; adopt?: HTMLImageElement | null }) {
   const w = run?.profile.width ?? 390, h = run?.profile.height ?? 844;
   const ratio: CSSProperties = { aspectRatio: `${w} / ${h}` };
   if (!run || !step?.frame) {
@@ -27,19 +29,19 @@ export function Shot({ run, step, side, marks = false, thumb = false, zoom = nul
   }
   const inner: CSSProperties | undefined = zoom ? { transform: "scale(2.5)", transformOrigin: `${zoom.x}% ${zoom.y}%` } : undefined;
   return <div className={`shot${thumb ? " thumb" : ""}${zoom ? " zoomed" : ""}`} style={ratio}>
-    <div className="zin" style={inner}>
-      <img src={step.frame.url ?? `/evidence/${run.run_id}/${step.frame.id}.png`} alt={thumb ? "" : altFor(run, step, side)} width={w} height={h} loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} draggable={false} />
+    <div className="zin" style={inner} ref={adopt ? (el) => { if (el && adopt.parentElement !== el) el.insertBefore(adopt, el.firstChild); } : undefined}>
+      {!adopt && <img src={step.frame.url ?? `/evidence/${run.run_id}/${step.frame.id}.webp`} alt={thumb ? "" : altFor(run, step, side)} width={w} height={h} loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"} fetchPriority={eager && !thumb ? "high" : undefined} draggable={false} />}
       {marks && step.marks.map((m) => <i key={m.kind} className={`mk ${m.kind}`} style={{ left: pct(m.x, w), top: pct(m.y, h), width: pct(m.w, w), height: pct(m.h, h) }}><b>{m.label}</b></i>)}
     </div>
   </div>;
 }
 
-export function Fig({ run, step, side, n, marks = true, zoom, onPick, eager }: { run: Bundle | null; step: Step | undefined; side: Side; n: number; marks?: boolean; zoom?: { x: number; y: number } | null; onPick?: (x: number, y: number) => void; eager?: boolean }) {
+export function Fig({ run, step, side, n, marks = true, zoom, onPick, eager, adopt }: { run: Bundle | null; step: Step | undefined; side: Side; n: number; marks?: boolean; zoom?: { x: number; y: number } | null; onPick?: (x: number, y: number) => void; eager?: boolean; adopt?: HTMLImageElement | null }) {
   const id = run ? stepId(run, n) : `no run, step ${pad(n)}`;
   return <figure className={`fr side-${side}`} data-id={run && step?.frame ? id : undefined}>
     <figcaption><span><Tag side={side} /> {WORD[side]}</span><span>{id}</span>{run && <span className="sha">{run.build.commit_sha}</span>}</figcaption>
     <div className={onPick && step?.frame ? "pick" : undefined} onClick={onPick && step?.frame ? (e) => { const r = e.currentTarget.getBoundingClientRect(); onPick(((e.clientX - r.left) / r.width) * 100, ((e.clientY - r.top) / r.height) * 100); } : undefined}>
-      <Shot run={run} step={step} side={side} marks={marks} zoom={zoom} eager={eager} />
+      <Shot run={run} step={step} side={side} marks={marks} zoom={zoom} eager={eager} adopt={adopt} />
     </div>
   </figure>;
 }
@@ -71,12 +73,12 @@ export const Cite = ({ id, onCite }: { id: string; onCite?: (id: string) => void
   onCite ? <button type="button" className="cite" onClick={() => onCite(id)} aria-label={`Show evidence ${id}`}>{id}</button> : <code>{id}</code>;
 
 // Runner result: solid border, mono type. The only inputs are the two imported runs of this profile.
-export function FactBox({ pair, onCite }: { pair: Pair; onCite?: (id: string) => void }) {
+export function FactBox({ pair, onCite, h: H = "h3" }: { pair: Pair; onCite?: (id: string) => void; h?: "h2" | "h3" }) {
   const { a, b } = pair;
   const odd = b?.steps.find((s) => statusOf(s) === "fail") ?? b?.steps.find((s) => statusOf(s) === "flaky");
   const st = odd ? statusOf(odd) : "pass";
   return <section className="fact" aria-label="Runner result">
-    <h3>Runner result: fact, signed import</h3>
+    <H>Runner result: fact, signed import</H>
     <dl>
       <dt><Tag side="A" /> before</dt><dd>{a ? tally(a).text : "no run imported"}</dd>
       <dt><Tag side="B" /> after</dt><dd>{b ? tally(b).text : "no run imported"}</dd>

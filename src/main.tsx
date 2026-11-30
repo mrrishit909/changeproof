@@ -1,12 +1,15 @@
 // App shell: tiny history router, session, live region. No router or state library.
-import { StrictMode, createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { StrictMode, Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { ApiError, api, useApi, useMedia, type SessionInfo } from "./api";
 import { Landing } from "./Landing";
-import { Activity, NotFound, Pricing, Releases, Reports } from "./Pages";
-import { Journeys, RunDetail, Triage } from "./Runs";
-import { Workspace } from "./Workspace";
+// The entry route ships the landing only. Every workspace screen loads on demand.
+const Pages = () => import("./Pages"), Runs = () => import("./Runs");
+const Activity = lazy(() => Pages().then((m) => ({ default: m.Activity }))), NotFound = lazy(() => Pages().then((m) => ({ default: m.NotFound })));
+const Pricing = lazy(() => Pages().then((m) => ({ default: m.Pricing }))), Releases = lazy(() => Pages().then((m) => ({ default: m.Releases }))), Reports = lazy(() => Pages().then((m) => ({ default: m.Reports })));
+const Journeys = lazy(() => Runs().then((m) => ({ default: m.Journeys }))), RunDetail = lazy(() => Runs().then((m) => ({ default: m.RunDetail }))), Triage = lazy(() => Runs().then((m) => ({ default: m.Triage })));
+const Workspace = lazy(() => import("./Workspace").then((m) => ({ default: m.Workspace })));
 
 /* ---------- routing ---------- */
 const listen = (f: () => void) => { addEventListener("popstate", f); return () => removeEventListener("popstate", f); };
@@ -68,7 +71,9 @@ function App() {
     document.title = TITLES[path] ?? "Page not found · ChangeProof";
     if (first.current) { first.current = false; return; }
     scrollTo(0, 0);
-    document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
+    let tries = 0;
+    const focus = () => { const h = document.querySelector<HTMLElement>("main h1"); if (h) h.focus({ preventScroll: true }); else if (tries++ < 40) setTimeout(focus, 50); };
+    focus();
   }, [path]);
 
   const act = async (what: "reset" | "actor", member?: string) => {
@@ -113,9 +118,11 @@ function App() {
         {topMsg && <p className="topmsg" role="alert">{topMsg} <button className="btn" onClick={() => setTopMsg("")}>Dismiss</button></p>}
       </div>
       <main id="main" className={path === "/compare" ? "ws" : undefined}>
+        <Suspense fallback={<div className="wrap"><p className="state" aria-busy="true">Loading the screen</p></div>}>
         {path === "/" ? <Landing /> : path === "/releases" ? <Gate><Releases /></Gate> : path === "/compare" ? <Gate><Workspace url={url} /></Gate>
           : path === "/reports" ? <Gate><Reports url={url} /></Gate> : path === "/activity" ? <Gate><Activity /></Gate> : path === "/pricing" ? <Pricing />
           : path === "/triage" ? <Gate><Triage /></Gate> : path === "/journeys" ? <Gate><Journeys /></Gate> : path === "/run" ? <Gate><RunDetail url={url} /></Gate> : <NotFound />}
+        </Suspense>
       </main>
       {known && path !== "/compare" && path !== "/" && <div className="wrap"><footer className="note">Fernhill Supply is a fictional fixture shop built for this sample. Its builds, commits and people are synthetic. The frames and results are real output of the runner in this repository.</footer></div>}
       <div className="vh" role="status" aria-live="polite">{live}</div>
