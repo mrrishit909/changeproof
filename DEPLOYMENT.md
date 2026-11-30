@@ -1,0 +1,47 @@
+# Deployment
+
+Target: Cloudflare Workers (free plan), one Worker with static assets and one D1 database. Nothing has been deployed yet; these steps are written from the configuration, not from a completed deploy.
+
+## Secrets and settings (names only)
+
+| Name | Where | Purpose |
+|---|---|---|
+| `SESSION_SECRET` | Worker secret | Signs session cookies and derives report tokens |
+| `IMPORT_SECRET` | Worker secret, and `CHANGEPROOF_IMPORT_SECRET` in the runner's environment | HMAC key for signed imports |
+| `OWNED_PREVIEW_ORIGIN` | Worker variable, optional | The one extra origin imported runs may have targeted |
+| `ANTHROPIC_API_KEY` | Worker secret, only when live mode is deliberately enabled | Live explanations for pilot workspaces |
+| `CLAUDE_MODEL` | Worker variable, optional | Defaults to `claude-haiku-5-5` |
+
+Never put a value in `wrangler.jsonc`, a workflow file or the shell history. Locally they live in the git-ignored `.dev.vars`.
+
+## First deploy and redeploy
+
+```
+npx wrangler login
+scripts/deploy.sh
+```
+
+The script is idempotent: it runs typecheck, tests and build, creates the D1 database if missing and writes its ID into `wrangler.jsonc`, applies migrations remotely, deploys, sets `SESSION_SECRET` and `IMPORT_SECRET` to random values only if they are absent (never printing them), then requests `/`, `/compare`, an unknown route and two API routes and prints the status codes. It refuses to run when not logged in. Commit the `database_id` change it makes.
+
+After it: open the sample journey, a report link, its export, and confirm the ledger shows no settled spend.
+
+## Rollback
+
+- Code: `npx wrangler rollback` returns the Worker to the previous version; or check out the previous commit and run `scripts/deploy.sh`.
+- Data: migrations are additive (new tables and columns only), so the previous code runs against the newer schema. Do not write a down migration; restore instead. Before a risky migration take `npx wrangler d1 export changeproof --remote --output backup.sql`; D1 Time Travel (`npx wrangler d1 time-travel restore changeproof --timestamp <iso>`) restores to a point in time.
+- Imported runs are immutable, so a rollback never needs to repair results.
+
+## Data deletion and retention for a pilot customer
+
+- Demo workspaces expire after 24 hours and are swept on the next demo start.
+- To delete a pilot workspace: delete its rows from `audit_events`, `reports`, `jobs`, `triage`, `frame_blobs`, `runs`, `releases`, `members`, then `workspaces` (this is `wipeWorkspace()` in `worker/domain.ts`; there is no button for it yet). Revoke its report links first if any were shared.
+- To delete one person's details: `DELETE FROM pilot_interest WHERE email = ?`, and remove or rename their `members` row. Their name stays on past decisions unless those releases are deleted too; say so when asked.
+- Retention: there is no automatic pruning of pilot runs yet. Until there is, agree a period with the customer and delete by `imported_at` by hand.
+
+## The manual runner workflow
+
+`.github/workflows/runner.yml` is started by hand (workflow_dispatch) with two fixed choice inputs: the fixture build and the device profile. There is no free-text input, so nothing typed into GitHub can become a URL or a command. It installs Chromium, lets the runner start the owned fixture app on loopback, runs the reviewed journey, and uploads `runner/out/` (the signed bundle and its frames).
+
+Storage: a public repository's artifacts count against a 500 MB account-wide allowance. One manual run executes up to two device profiles. Each writes 8 to 11 WebP frames of roughly 15 KB and a bundle of about 200 KB that carries the same frames inline, so a workflow run uploads under 1 MB. Retention is 3 days, so even 100 manual runs in a 3-day window stay under 100 MB. The CI workflow uploads artifacts only on failure, also for 3 days. The demo never reads artifact storage: the evidence it shows is committed in `public/evidence/`.
+
+To import a workflow run: download the artifact, then `POST` its `bundle.json` to `/api/imports` with the `sha256=` value from `signature.txt` and the workspace header (see `docs/API.md`). The workflow signs only if the repository secret `CHANGEPROOF_IMPORT_SECRET` is set.
