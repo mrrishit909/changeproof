@@ -509,6 +509,7 @@ test("run detail lists every attempt with its own frame and timing; triage is se
   await expect(s7.locator("tbody tr")).toHaveCount(3);
   await expect(s7.locator("tbody tr").first()).toContainText("1 of 3");
   await expect(s7.locator("tbody tr").first()).toContainText("intercepts pointer events");
+  await expect(s7.locator("tbody tr").nth(1)).toContainText("same error as attempt 1");
   for (const n of [1, 2, 3]) await expect(s7.locator(`[data-attempt="2304-P-07.a${n}"] img`)).toHaveAttribute("src", `/evidence/r-2304-p-01/2304-P-07.a${n}.webp`);
   await expect(page.locator("#step-8")).toContainText("Not reached");
   await expect(page.locator("#step-1 form.tri")).toHaveCount(0);          // a passing step has nothing to triage
