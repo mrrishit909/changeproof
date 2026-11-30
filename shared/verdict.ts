@@ -10,8 +10,9 @@ export type Step = {
   action: { text: string; ms: number | null };
   assertion: { text: string };
   attempts: Attempt[];
-  console: { level: string; text: string }[];
-  network: { method: string; path: string; status: number | null; ms: number | null }[];
+  // Each console line and request names the attempt it happened in, so the attempts of a retried step can be compared.
+  console: { attempt: number; level: string; text: string }[];
+  network: { attempt: number; method: string; path: string; status: number | null; ms: number | null }[];
   frame: Frame | null;
   marks: Mark[];
 };

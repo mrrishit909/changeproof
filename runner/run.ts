@@ -21,7 +21,7 @@ const read = (p: string) => readFileSync(new URL(p, root), "utf8");
 const config = JSON.parse(read("runner/config.json")) as Config;
 const builds = JSON.parse(read("fixture-app/builds.json")) as { fixture_version: string; builds: Record<string, Omit<Bundle["build"], "id">> };
 const journeySha = createHash("sha256").update(read("runner/journeys/guest-checkout.ts")).digest("hex");
-const RUNNER_VERSION = "1.1.0";
+const RUNNER_VERSION = "1.2.0";
 // Only a reviewed journey runs: its source hash must match the review record committed beside it.
 const reviews = JSON.parse(read("runner/journeys/reviews.json")) as Record<string, { sha256: string; version: number; reviewed_commit: string }>;
 function assertReviewed() {
@@ -69,13 +69,13 @@ async function runOne(browser: Browser, target: { key: string; origin: string; k
   await context.route("**/*", (route) => (sameOrigin(route.request().url(), target.origin) ? route.continue() : (blocked++, route.abort("blockedbyclient"))));
   const page = await context.newPage();
   const steps: Step[] = journey.steps.map((s, i) => ({ n: i + 1, name: s.name, short: s.short, action: { text: s.action, ms: null }, assertion: { text: s.assertion }, attempts: [], console: [], network: [], frame: null, marks: [] }));
-  let cur = steps[0]!;
+  let cur = steps[0]!, attemptNo = 1;   // console lines and requests are stamped with the step and attempt in progress
   const seen: { method: string; path: string }[] = [];
-  page.on("console", (m) => { if (cur.console.length < 20) cur.console.push({ level: m.type() === "warning" ? "warn" : m.type().slice(0, 12), text: redactText(m.text()) }); });
+  page.on("console", (m) => { if (cur.console.length < 20) cur.console.push({ attempt: attemptNo, level: m.type() === "warning" ? "warn" : m.type().slice(0, 12), text: redactText(m.text()) }); });
   const open = new Map<object, { row: Step["network"][number]; t0: number }>();
   page.on("request", (r) => {
     if (!["document", "fetch", "xhr"].includes(r.resourceType()) || !sameOrigin(r.url(), target.origin)) return;
-    const row = { method: r.method().slice(0, 8), path: redactPath(r.url()), status: null as number | null, ms: null as number | null };
+    const row = { attempt: attemptNo, method: r.method().slice(0, 8), path: redactPath(r.url()), status: null as number | null, ms: null as number | null };
     seen.push({ method: r.method(), path: new URL(r.url()).pathname });
     if (cur.network.length < 30) { cur.network.push(row); open.set(r, { row, t0: Date.now() }); }
   });
@@ -90,14 +90,16 @@ async function runOne(browser: Browser, target: { key: string; origin: string; k
   const snap = async (id: string): Promise<Frame | null> => {
     const png = await page.screenshot({ type: "png", scale: "css", animations: "disabled", mask: [page.locator("[data-sensitive]")], maskColor: "#8A8F96" });
     const img = await shrink(png);
-    if (img.length > config.max_frame_bytes) { cur.console.push({ level: "runner", text: `frame ${id} not kept: ${img.length} bytes is over the ${config.max_frame_bytes} byte limit` }); return null; }
+    if (img.length > config.max_frame_bytes) { cur.console.push({ attempt: attemptNo, level: "runner", text: `frame ${id} not kept: ${img.length} bytes is over the ${config.max_frame_bytes} byte limit` }); return null; }
     frames.set(id, img);
     return { id, sha256: createHash("sha256").update(img).digest("hex"), bytes: img.length };
   };
   for (const [i, def] of journey.steps.entries()) {
     const step = (cur = steps[i]!);
+    attemptNo = 1;
     let op = 0, actionMs = 0;
     for (let n = 1; n <= config.max_attempts; n++) {
+      attemptNo = n;
       const at = new Date().toISOString(), t0 = Date.now();
       try {
         // Operations that already succeeded are not repeated: a retry resumes where the last attempt stopped.
