@@ -2,9 +2,10 @@
 import { StrictMode, createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import { ApiError, api, useApi, type SessionInfo } from "./api";
+import { ApiError, api, useApi, useMedia, type SessionInfo } from "./api";
 import { Landing } from "./Landing";
 import { Activity, NotFound, Pricing, Releases, Reports } from "./Pages";
+import { Journeys, RunDetail, Triage } from "./Runs";
 import { Workspace } from "./Workspace";
 
 /* ---------- routing ---------- */
@@ -26,9 +27,10 @@ const AppCtx = createContext<Ctx>(null as never);
 export const useApp = () => useContext(AppCtx);
 
 export const SAMPLE = "/compare?before=2291&after=2304&vp=p&step=7";
-const NAV = [["/", "Overview"], ["/releases", "Releases"], ["/compare", "Comparison"], ["/reports", "Reports"], ["/activity", "Runs"], ["/pricing", "Pricing"]] as const;
+const NAV = [["/", "Overview"], ["/releases", "Releases"], ["/compare", "Comparison"], ["/triage", "Triage"], ["/activity", "Runs"], ["/journeys", "Journeys"], ["/reports", "Reports"], ["/pricing", "Pricing"]] as const;
 const TITLES: Record<string, string> = { "/": "ChangeProof: the same journey, before and after a release", "/releases": "Releases · ChangeProof", "/compare": "Compare builds · ChangeProof",
-  "/reports": "Release reports · ChangeProof", "/activity": "Runs and activity · ChangeProof", "/pricing": "Pricing (a hypothesis) · ChangeProof" };
+  "/reports": "Release reports · ChangeProof", "/activity": "Runs and activity · ChangeProof", "/pricing": "Pricing (a hypothesis) · ChangeProof", "/triage": "Triage of failed and flaky steps · ChangeProof",
+  "/journeys": "Reviewed journeys (read only) · ChangeProof", "/run": "Run detail · ChangeProof" };
 
 // Shown by any screen that needs a workspace when there is none yet. Starting the sample is always an explicit act.
 export function Gate({ children }: { children: ReactNode }) {
@@ -79,6 +81,16 @@ function App() {
     } catch (e) { setTopMsg((e as ApiError).message); say((e as ApiError).message); setBusy(false); }
   };
 
+  const small = useMedia("(max-width:760px)");
+  const controls = session && <>
+    <label><span>Acting as</span>
+      <select value={session.member.id} disabled={busy || session.workspace.kind !== "demo"} onChange={(e) => void act("actor", e.target.value)}>
+        {session.members.map((m) => <option key={m.id} value={m.id}>{m.display_name} ({m.role})</option>)}
+      </select>
+    </label>
+    {session.workspace.kind === "demo" && <button className="btn" disabled={busy} onClick={() => void act("reset")}>Restore sample</button>}
+  </>;
+
   return (
     <AppCtx.Provider value={ctx}>
       <a className="skiplink" href="#main">Skip to content</a>
@@ -86,25 +98,24 @@ function App() {
         <header className="bar">
           <Link className="wm" to="/"><i aria-hidden="true" />ChangeProof</Link>
           <nav aria-label="Views">
-            {NAV.map(([to, label]) => <Link key={to} to={to === "/compare" && path !== "/compare" ? SAMPLE : to} aria-current={path === to ? "page" : undefined}>{label}</Link>)}
+            {NAV.map(([to, label]) => <Link key={to} to={to === "/compare" && path !== "/compare" ? SAMPLE : to} aria-current={path === to || (to === "/activity" && path === "/run") ? "page" : undefined}>{label}</Link>)}
           </nav>
         </header>
         {session && path !== "/" && path !== "/pricing" && (
-          <div className="demo">
-            <span className="mono">{session.workspace.kind === "demo" ? "Sample workspace, fictional data" : session.workspace.name}</span>
-            <label><span>Acting as</span>
-              <select value={session.member.id} disabled={busy || session.workspace.kind !== "demo"} onChange={(e) => void act("actor", e.target.value)}>
-                {session.members.map((m) => <option key={m.id} value={m.id}>{m.display_name} ({m.role})</option>)}
-              </select>
-            </label>
-            {session.workspace.kind === "demo" && <button className="btn" disabled={busy} onClick={() => void act("reset")}>Restore sample</button>}
-          </div>
+          small ? (
+            // Phone: one line. The actor select and the restore control sit behind a "Sample" menu.
+            <details className="demo samplemenu">
+              <summary><span>Sample</span> {session.member.display_name} ({session.member.role})</summary>
+              <div>{controls}</div>
+            </details>
+          ) : <div className="demo"><span className="mono">{session.workspace.kind === "demo" ? "Sample workspace, fictional data" : session.workspace.name}</span>{controls}</div>
         )}
         {topMsg && <p className="topmsg" role="alert">{topMsg} <button className="btn" onClick={() => setTopMsg("")}>Dismiss</button></p>}
       </div>
       <main id="main" className={path === "/compare" ? "ws" : undefined}>
         {path === "/" ? <Landing /> : path === "/releases" ? <Gate><Releases /></Gate> : path === "/compare" ? <Gate><Workspace url={url} /></Gate>
-          : path === "/reports" ? <Gate><Reports url={url} /></Gate> : path === "/activity" ? <Gate><Activity /></Gate> : path === "/pricing" ? <Pricing /> : <NotFound />}
+          : path === "/reports" ? <Gate><Reports url={url} /></Gate> : path === "/activity" ? <Gate><Activity /></Gate> : path === "/pricing" ? <Pricing />
+          : path === "/triage" ? <Gate><Triage /></Gate> : path === "/journeys" ? <Gate><Journeys /></Gate> : path === "/run" ? <Gate><RunDetail url={url} /></Gate> : <NotFound />}
       </main>
       {known && path !== "/compare" && path !== "/" && <div className="wrap"><footer className="note">Fernhill Supply is a fictional fixture shop built for this sample. Its builds, commits and people are synthetic. The frames and results are real output of the runner in this repository.</footer></div>}
       <div className="vh" role="status" aria-live="polite">{live}</div>
