@@ -66,7 +66,7 @@ function AiBox({ pair, job, mode, onCite, reload }: { pair: Pair; job: Job | nul
       {r.explanation.possible_explanation && <><h4>Possible explanation</h4><p>{r.explanation.possible_explanation.text}</p><Ev ids={r.explanation.possible_explanation.evidence_ids} /></>}
       <h4>Confidence limits</h4><ul>{r.explanation.confidence_limits.map((l, i) => <li key={i}>{l}</li>)}</ul>
       <h4>Suggested next check</h4><p>{r.explanation.suggested_next_check}</p>
-      <p className="sent">Sent to the model for {r.sent.profile}: steps {r.sent.steps.map(pad).join(", ")}; {r.sent.assertion_ids.length} assertion records with every attempt; their console and network summaries; runner geometry; frame IDs {r.sent.frame_ids.join(", ")} (as IDs, not pixels); the change summary. Removed first: {r.sent.removed}.</p>
+      <p className="sent">Sent to the model for {r.sent.profile}: steps {r.sent.steps.map(pad).join(", ")}; {r.sent.assertion_ids.length} assertion records with every attempt; their console and network summaries; runner geometry; frame IDs {r.sent.frame_ids.join(", ")}{r.sent.image_frame_ids?.length ? `; frames ${r.sent.image_frame_ids.join(" and ")} as images` : " (as IDs, not pixels)"}; the change summary. Removed first: {r.sent.removed}.</p>
       <p className="sent mono">{r.recorded ? "recorded" : r.model} · prompt {r.prompt_version} · {r.before_run} vs {r.after_run}</p>
     </> : job && ["queued", "running"].includes(job.status) ? <>
       <p aria-busy="true">Explaining from the imported evidence ({job.mode} mode)</p>
@@ -368,6 +368,7 @@ export function Workspace({ url }: { url: URL }) {
 
         <aside className="rail" aria-label="Runner result, explanation and decision">
           <FactBox pair={pair} onCite={showCite} />
+          {pair.b && <p className="runlink"><Link to={`/run?id=${pair.b.run_id}#step-${step}`}>Run detail: every attempt with its frame</Link> · <Link to="/triage">Triage</Link></p>}
           {!small && <AiBox pair={pair} job={job} mode={data.analysis_mode} onCite={showCite} reload={cmp.reload} />}
           <Decision data={data} pairs={pairs} vp={vp} step={step} reload={cmp.reload} />
         </aside>
