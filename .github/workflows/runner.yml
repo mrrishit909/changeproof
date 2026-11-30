@@ -1,0 +1,46 @@
+# Manually triggered runner. Not pushed anywhere yet: this file is written for review.
+# Inputs are fixed choices. There is no free-text input, so nothing typed into GitHub (an issue, a comment,
+# a dispatch payload) can become a URL, a script or a shell command. The target is always the owned fixture app,
+# which the runner starts itself on loopback.
+name: runner
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Fixture build to run (fixture-app/builds.json)
+        type: choice
+        options: ["2291", "2304", "2305"]
+        required: true
+      profile:
+        description: Device profile
+        type: choice
+        options: [all, desktop-1280, phone-390]
+        default: all
+permissions:
+  contents: read
+concurrency:
+  group: runner
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # Choice inputs reach the runner as environment values and are pattern-checked again by runner/lib.ts.
+      - run: node runner/run.ts --build "$BUILD" --profile "$PROFILE"
+        env:
+          BUILD: ${{ inputs.build }}
+          PROFILE: ${{ inputs.profile }}
+          CHANGEPROOF_IMPORT_SECRET: ${{ secrets.CHANGEPROOF_IMPORT_SECRET }}
+      # The signed bundle and its frames. Small, short-lived: the demo never depends on this storage.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: changeproof-run-${{ inputs.build }}-${{ github.run_id }}
+          path: runner/out/
+          retention-days: 3
+          if-no-files-found: error

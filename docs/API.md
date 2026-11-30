@@ -1,0 +1,75 @@
+# ChangeProof API
+
+Same-origin JSON under `/api/*`. Errors are `{ "error": { "code", "message", ... } }`. Bodies are validated with Zod and capped at 16 KB (3 MB for `/api/imports`). Non-GET requests with a foreign `Origin` are refused (403 `cross_origin`).
+
+Auth is a signed httpOnly `cp_session` cookie (SameSite=Lax), except where noted. Role and membership are re-read from the database on every request. Every query is scoped to the session's workspace. Roles: `owner`, `reviewer`, `reader` (read only).
+
+## Demo workspace
+
+| Method and path | Auth | Notes |
+|---|---|---|
+| `POST /api/demo/start` `{ role? }` | none | Creates a disposable workspace (24 h), seeds members and imports builds 2291 and 2304 from the committed evidence through the signed import. 201 `{ workspace_id, member, counts }`. 503 `demo_full`. |
+| `POST /api/demo/reset` | demo | Idempotent reseed. Same `counts` every time. |
+| `POST /api/demo/actor` `{ member_id }` | demo | Switch to another seeded member to try a role. |
+| `GET /api/session` | any | Workspace, member, members, `analysis_mode` (`recorded` or `live`), `recorded_label`. |
+
+## Signed import (the runner's only way in)
+
+`POST /api/imports`. No cookie. Headers: `X-ChangeProof-Signature: sha256=<hex HMAC-SHA256 of the exact body with IMPORT_SECRET>`, `X-ChangeProof-Workspace: <id>`. Body: a `changeproof.bundle/1` document (schema in `worker/bundle.ts`, type in `shared/verdict.ts`).
+
+Stored per run, immutably: commit SHA, build ID, browser and device profile, fixture version, journey ID, version and source hash, every step's action, assertion text, attempts (result, error, duration, time), console and network summaries, frame references (ID, SHA-256, size), runner-measured boxes, start and finish times, the signature.
+
+| Result | Meaning |
+|---|---|
+| 201 `{ run_id, build_id, profile_id, duplicate: false, frames_stored }` | Stored. |
+| 200 `{ ..., duplicate: true }` | Same run ID with identical results: stored once. |
+| 401 `unsigned`, `bad_signature` | No signature, altered after signing, or wrong secret. Checked before anything else. |
+| 400 `malformed`, `bad_frame` | Not the schema (strict: unknown fields are refused), or a frame that is not a PNG of the stated size and hash (limit 200 KB). |
+| 422 `target_not_allowed` | The run's target origin is not the fixture app or the configured `OWNED_PREVIEW_ORIGIN`. |
+| 422 `contains_secret` | A console, network or error text still looks like a credential, card number or email. |
+| 409 `run_id_conflict`, `build_commit_mismatch` | A stored run is never overwritten; a build ID never moves to another commit. |
+| 404, 413, 503 `imports_disabled` | Unknown workspace, body over 3 MB, no `IMPORT_SECRET` on the server. |
+
+Audit events: `run.import`, `run.import_refused`.
+
+## Reads
+
+| Path | Returns |
+|---|---|
+| `GET /api/releases` | Builds with commit facts, per-profile tallies derived from imported runs, and the decision. |
+| `GET /api/compare?before=<build>&after=<build>` | Both releases, their runs (frames carry a `url`), the approval `gate` `{ ok, reasons, cautions }` for the caller, `settings`, the latest explanation job per profile for the exact pair of runs, and whether the demo rerun is available. 404 if either build has no run. |
+| `GET /api/frames/:run/:frame` | PNG of a frame that arrived inside an import, for its workspace only. Frames of the committed set are static files under `/evidence/`. |
+| `GET /api/activity` | Reviewed journey, allowed targets, imported runs, audit log, jobs, usage. `budget` is null unless the caller is an owner. |
+
+Pass, flaky, fail and not reached are never stored. Both the server and the client derive them from attempts with `stepStatus()`.
+
+## Jobs
+
+Both job endpoints take a client `idempotency_key` (8 to 64 URL-safe characters), return 202 `{ job, reused }`, and reuse the existing job for a repeated key or an identical job still in flight. Poll `GET /api/jobs/:id`. `POST /api/jobs/:id/cancel` cancels a queued or running job (409 `already_finished`). States: `queued`, `running`, `reviewable`, `failed`, `cancelled`.
+
+`POST /api/explanations` `{ idempotency_key, before_run, after_run }` (owner or reviewer). Code selects and redacts the evidence (`buildEvidence`), the model answers in the `Explanation` schema (prompt `explain-v1`), and `checkExplanation` rejects any answer citing an ID that does not exist. Result: `{ explanation, sent, before_run, after_run, run_id, model, prompt_version, recorded }`. Recorded mode feeds a committed answer through the same check and exists only for the committed runs. Failure codes: `unknown_evidence_id` (with `rejected_ids`), `uncited`, `malformed`, `no_recording`, `nothing_to_explain`, `not_comparable`, `no_key`, `cap_reached`, `kill_switch`, `stale_prices`, `prompt_too_large`, `timeout`, `refusal`, `truncated`, `provider_error`. A failed job never carries an explanation.
+
+`POST /api/reruns` `{ idempotency_key, build: "2305" }` (demo only; 422 `runner_required` elsewhere). Imports the committed runs of the fixed build through the signed import.
+
+## Decisions and settings
+
+`POST /api/releases/:build/decision` `{ version, decision: "approved" | "held" | "none", baseline_build?, reason? }` (owner or reviewer; 403 for reader).
+
+- `approved` needs `baseline_build` and an open gate: 422 `not_approvable` with `reasons` when an assertion failed or was not reached, the runs are not comparable, or the caller wrote the commit and self-approval is off. 422 `reason_required` when an assertion passed only after a retry and no reason is given.
+- `held` needs a reason. `none` withdraws the decision.
+- 409 `version_conflict` with `current_version` on a stale `version`. The approver's name is stored with the decision. Audit: `release.approve`, `release.hold`, `release.clear_decision`.
+
+`PATCH /api/settings` `{ version, allow_self_approval }` (owner only, 409 on stale version). Audit: `settings.self_approval`.
+
+## Reports
+
+| Method and path | Notes |
+|---|---|
+| `POST /api/reports` `{ idempotency_key, before, after, expires_in_days: 1 | 7 | 30 }` | Owner or reviewer. Freezes a sanitized snapshot. 201 `{ id, token, path, expires_at }`; the same key returns the same report. |
+| `GET /api/reports` | List with `state` (`active`, `expired`, `revoked`) and `path`. |
+| `POST /api/reports/:id/revoke` | 409 `already_revoked`. |
+| `GET /api/reports/:id/export.zip` | The static export folder: `index.html`, `report.json`, `frames/*.png`. Opens from disk. |
+| `GET /r/:token` | Public, no session. The report as HTML. 404 unknown, 410 expired or revoked. |
+| `GET /r/:token/frames/:run/:frame.png` | Only frames named in that snapshot. |
+
+A snapshot holds: builds and commits, the decision with the approver's name, the runner verdict, per-step results with attempts, key frames, and any accepted explanation with its recorded label. It never holds console or network detail, addresses, member emails, the commit author or signatures. Only the SHA-256 of the token is stored.
