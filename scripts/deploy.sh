@@ -40,6 +40,7 @@ for SECRET in SESSION_SECRET IMPORT_SECRET; do
     say "$SECRET is already set (left unchanged)"
   else
     node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))' | npx wrangler secret put "$SECRET" >/dev/null
+    sleep 30 # a new secret is a new version: let it reach every edge before the route checks
     say "$SECRET was missing: a random value was generated and stored. It was not printed."
   fi
 done
