@@ -9,7 +9,7 @@
   "d1_databases": [
     // database_id is a placeholder: local mode ignores it. Replace it with the
     // real ID from `wrangler d1 create changeproof` before any deploy.
-    { "binding": "DB", "database_name": "changeproof", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "changeproof", "database_id": "04097c5a-31a9-4bb5-bfc0-c1f0cf7bf7ba", "migrations_dir": "migrations" }
   ]
   // Secrets (never in this file): SESSION_SECRET, IMPORT_SECRET, ANTHROPIC_API_KEY. Optional var: OWNED_PREVIEW_ORIGIN.
   // Local: .dev.vars. Deployed: `wrangler secret put <NAME>`. See .env.example.
