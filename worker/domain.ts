@@ -10,7 +10,7 @@ import { allFrames, gate, notComparable, pairProfiles, stepId, stepStatus, tally
 import { importBundle } from "./bundle";
 import { PROMPT_VERSION, EXPLAIN_SYSTEM, Explanation, MAX_OUTPUT_TOKENS, buildEvidence, checkExplanation, userBlocks, type Sent } from "./explain";
 import type { d1 } from "./lib";
-import { PaidCallRefused, meteredClaude } from "./meter";
+import { PaidCallRefused, ProviderCallFailed, meteredClaude } from "./meter";
 
 export type Sql = ReturnType<typeof d1>;
 export const RECORDED_LABEL = recorded.label;
@@ -180,11 +180,11 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
           askModel(db, env, ev, { runId, purpose: "explain", model, loadFrame }),
           new Promise<never>((_, no) => { timer = setTimeout(() => no(new JobFailure("timeout")), LIVE_TIMEOUT_MS); }),
         ]).finally(() => clearTimeout(timer));
-        if (!r.ok) throw new JobFailure(r.reason);
+        if (!r.ok) throw new JobFailure(r.reason, r.detail ? { detail: r.detail } : undefined);
         raw = r.data; latency = r.latencyMs;
       }
       const checked = checkExplanation(raw, ev.validIds);
-      if (!checked.ok) throw new JobFailure(checked.code, { rejected_ids: checked.unknown_ids });
+      if (!checked.ok) throw new JobFailure(checked.code, { rejected_ids: checked.unknown_ids, ...("rule" in checked ? { rule: checked.rule } : {}), ...("field" in checked ? { field: checked.field } : {}) });
       result = { explanation: checked.data, sent: ev.sent, before_run: a.run_id, after_run: b.run_id, run_id: runId, model, prompt_version: PROMPT_VERSION, recorded: job.mode === "recorded", latency_ms: latency } satisfies ExplainResult;
     }
     // Cancelled while the work was in flight: the result is not stored.
@@ -192,8 +192,9 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
   } catch (e) {
     // Only a short code is stored: provider messages can carry evidence text.
     const code = e instanceof JobFailure ? e.code : e instanceof PaidCallRefused ? e.reason : e instanceof z.ZodError ? "malformed" : "provider_error";
+    const failed = e instanceof ProviderCallFailed ? { kind: e.kind, status: e.status, ledger_status: e.ledgerStatus } : null;
     await db.run("UPDATE jobs SET status = 'failed', error = ?, result = ?, updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'running'",
-      code, e instanceof JobFailure && e.detail ? JSON.stringify(e.detail) : null, now(), ws, id);
+      code, e instanceof JobFailure && e.detail ? JSON.stringify(e.detail) : failed ? JSON.stringify(failed) : null, now(), ws, id);
   }
 }
 
@@ -231,6 +232,6 @@ export async function triageList(db: Sql, ws: string) {
 }
 
 // Explanation jobs that involved one run, with the model request's duration from the ledger (null in recorded mode: no request was made).
-export const explanationsForRun = (db: Sql, ws: string, run: string) => db.all<{ id: string; status: string; mode: string; error: string | null; created_at: string; latency_ms: number | null; model: string | null }>(
-  `SELECT j.id, j.status, j.mode, j.error, j.created_at, l.latency_ms, l.model FROM jobs j LEFT JOIN ledger l ON l.run_id = j.workspace_id || ':' || j.id
+export const explanationsForRun = (db: Sql, ws: string, run: string) => db.all<{ id: string; status: string; mode: string; error: string | null; created_at: string; latency_ms: number | null; model: string | null; error_kind: string | null }>(
+  `SELECT j.id, j.status, j.mode, j.error, j.created_at, l.latency_ms, l.model, l.error_kind FROM jobs j LEFT JOIN ledger l ON l.run_id = j.workspace_id || ':' || j.id
    WHERE j.workspace_id = ?1 AND j.kind = 'explain' AND (json_extract(j.input, '$.before_run') = ?2 OR json_extract(j.input, '$.after_run') = ?2) ORDER BY j.created_at DESC LIMIT 20`, ws, run);

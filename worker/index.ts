@@ -4,9 +4,9 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import { BundleSchema, ImportRefused, MAX_IMPORT_BODY, base64Bytes, hmacHex, importBundle } from "./bundle";
+import { ImportRefused, LooseBundleSchema, MAX_IMPORT_BODY, base64Bytes, hmacHex, importBundle } from "./bundle";
 import { buildEvidence, checkExplanation } from "./explain";
-import { PaidCallRefused } from "./meter";
+import { PaidCallRefused, ProviderCallFailed } from "./meter";
 import { DEMO_FIXED_BUILD, FIXTURE_ORIGIN, RECORDED_LABEL, allowedOrigins, askModel, comparePairs, compareView, explanationsForRun, getJob, getReleaseRow, journeysView, listReleases, loadRuns, runJob, seedDemo, triageList, triageRows, wipeWorkspace, type ExplainResult, type Job, type Sql } from "./domain";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
 import { buildReport, reportHtml, zip, type Report } from "./report";
@@ -145,20 +145,16 @@ app.get("/api/admin/ledger", async (c) => {
   return c.json({
     budget: await db.first("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1"),
     by_status: await db.all("SELECT status, COUNT(*) AS runs, COALESCE(SUM(reserved_nano), 0) AS reserved_nano, COALESCE(SUM(settled_nano), 0) AS settled_nano FROM ledger GROUP BY status ORDER BY status"),
-    recent: await db.all("SELECT run_id, created_at, purpose, model, prompt_version, status, reserved_nano, settled_nano, input_tokens, output_tokens, stop_reason, latency_ms FROM ledger ORDER BY created_at DESC LIMIT 50"),
+    recent: await db.all("SELECT run_id, created_at, purpose, model, prompt_version, status, reserved_nano, settled_nano, input_tokens, output_tokens, stop_reason, latency_ms, error_kind FROM ledger ORDER BY created_at DESC LIMIT 50"),
     key_configured: !!c.env.ANTHROPIC_API_KEY,
   });
 });
 
 // A labeled case's two bundles go through the live step: the same evidence builder, system prompt, schema and output
 // allowance (askModel), then the same gate on the answer (checkExplanation). Nothing is imported or stored in any
-// workspace; the only write is the ledger row. Bundles written before console lines and requests named their attempt
-// are read with attempt 1.
-const EvalBundle = z.preprocess((v) => {
-  if (!v || typeof v !== "object" || !Array.isArray((v as { steps?: unknown }).steps)) return v;
-  const withAttempt = (list: unknown) => (Array.isArray(list) ? list.map((e) => (e && typeof e === "object" && !("attempt" in e) ? { attempt: 1, ...e } : e)) : list);
-  return { ...v, steps: (v as { steps: Record<string, unknown>[] }).steps.map((s) => (s && typeof s === "object" ? { ...s, console: withAttempt(s.console), network: withAttempt(s.network) } : s)) };
-}, BundleSchema);
+// workspace; the only write is the ledger row. A console line or request with no attempt keeps none (null), and the
+// model is told it was not recorded: nothing is filled in.
+const EvalBundle = LooseBundleSchema;
 
 app.post("/api/admin/eval", async (c) => {
   const no = await operator(c); if (no) return no;
@@ -173,16 +169,18 @@ app.post("/api/admin/eval", async (c) => {
   try { r = await askModel(d1(c.env.DB), c.env, ev, { runId: b.data.run_id, purpose: "eval", model: b.data.model }); }
   catch (e) {
     if (e instanceof PaidCallRefused) return c.json({ error: { code: e.reason, message: `Paid call refused: ${e.reason}.` } }, 402);
-    console.error("eval provider error");
-    return c.json({ error: { code: "provider_error", message: "The model service returned an error. Check the ledger row for this run_id before retrying with a new one." } }, 502);
+    // What failed is named by error class and HTTP status only. released: the provider rejected the request and nothing was billed. unknown: the reservation is held.
+    const k = e instanceof ProviderCallFailed ? { kind: e.kind, status: e.status, ledger_status: e.ledgerStatus } : { kind: "internal", status: null, ledger_status: "unknown" };
+    console.error(`eval provider error: ${k.kind} ${k.status ?? ""}`);
+    return c.json({ error: { code: "provider_error", message: "The model request failed. See kind, status and the ledger row before retrying with a new run_id.", ...k } }, 502);
   }
-  if (!r.ok) return c.json({ ok: false, reason: r.reason, cost_nano: r.costNano, latency_ms: r.latencyMs });
+  if (!r.ok) return c.json({ ok: false, reason: r.reason, detail: r.detail ?? null, cost_nano: r.costNano, latency_ms: r.latencyMs });
   const checked = checkExplanation(r.data, ev.validIds);
   const row = await d1(c.env.DB).first<{ input_tokens: number | null; output_tokens: number | null }>("SELECT input_tokens, output_tokens FROM ledger WHERE run_id = ?", b.data.run_id);
   // output is what a reviewer would be shown: the checked answer, or null when the gate rejects it. _meta is the scorer's optional block.
   return c.json({ ok: true,
     output: checked.ok ? { ...checked.data, _meta: { latency_ms: r.latencyMs, input_tokens: row?.input_tokens ?? null, output_tokens: row?.output_tokens ?? null, model: r.model, calls: 1 } } : null,
-    validation: checked.ok ? { ok: true } : { ok: false, code: checked.code, unknown_ids: checked.unknown_ids },
+    validation: checked.ok ? { ok: true } : { ...checked },
     raw: r.data, model: r.model, prompt_version: r.promptVersion, cost_nano: r.costNano, latency_ms: r.latencyMs,
     sent: { steps: ev.sent.steps, citable_ids: [...ev.validIds].sort(), image_frame_ids: ev.sent.image_frame_ids, user_chars: ev.user.length } });
 });

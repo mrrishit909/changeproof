@@ -14,6 +14,8 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 const JOB_ERRORS: Record<string, string> = {
   unknown_evidence_id: "Rejected by code: the answer cited evidence IDs that do not exist in these runs. It is not shown.",
   uncited: "Rejected by code: the answer cited no evidence. It is not shown.",
+  unsafe_text: "Rejected by code: the answer contained a web address, a command or code. It is not shown.",
+  unknown_id_in_prose: "Rejected by code: a sentence named an evidence ID that the model was not shown. It is not shown.",
   malformed: "The answer did not match the required shape. It is not shown.",
   no_recording: "No recorded example exists for this pair of runs, and live explanation is not available in this workspace.",
   nothing_to_explain: "Every assertion in this pair passed on the first attempt, so there is nothing to explain.",

