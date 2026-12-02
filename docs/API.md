@@ -86,3 +86,19 @@ Both job endpoints take a client `idempotency_key` (8 to 64 URL-safe characters)
 | `GET /r/:token/frames/:run/:frame.webp` | Only frames named in that snapshot. |
 
 A snapshot holds: builds and commits, the decision with the approver's name, the runner verdict, per-step results with attempts, key frames, and any accepted explanation with its recorded label. It never holds console or network detail, addresses, member emails, the commit author or signatures. Only the SHA-256 of the token is stored.
+
+## Operator routes
+
+Not part of any workspace and never linked from the app. Both return 404 unless the `ADMIN_TOKEN` secret is set, and 401 unless `X-Admin-Token` matches it (digests are compared). No session is involved.
+
+`GET /api/admin/ledger`: `{ budget, by_status, recent (50), key_configured }` for the product-wide spend ledger.
+
+`POST /api/admin/eval` `{ run_id, model, input }` (body up to 64 KB). `input` is the `input` object of an evaluation case; only `input.bundles.before` and `input.bundles.after` are read, each a `changeproof.bundle/1` document (console lines and requests without an `attempt` are read as attempt 1). The request to the model is built by the same code as a live explanation (`buildEvidence`, `EXPLAIN_SYSTEM`, the `Explanation` schema, 1,500 output tokens) with purpose `eval`, text only. The answer goes through `checkExplanation`. Nothing is imported or stored except the ledger row.
+
+| Result | Meaning |
+|---|---|
+| 200 `{ ok: true, output, validation, raw, model, prompt_version, cost_nano, latency_ms, sent }` | `raw` is the parsed model answer. `output` is the answer after the gate with a `_meta` block (latency, tokens, model), or `null` when the gate rejects it; `validation` says why (`unknown_evidence_id` with `unknown_ids`, `uncited`, `malformed`). |
+| 200 `{ ok: false, reason, cost_nano, latency_ms }` | `refusal`, `truncated` or `malformed` on the model side. |
+| 402 `{ error: { code } }` | The paid call was refused: `duplicate_run`, `cap_reached`, `kill_switch`, `no_key`, `stale_prices`, `unknown_model`, `prompt_too_large`, `ledger_unavailable`. No request was sent. |
+| 422 `not_comparable`, `nothing_to_explain` | The live step would not call the model for this pair. |
+| 502 `provider_error` | The provider failed after the reservation; check the ledger row before retrying with a new `run_id`. |

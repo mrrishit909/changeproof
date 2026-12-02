@@ -1,6 +1,6 @@
 # ChangeProof: case study (draft)
 
-Live URL: pending deploy. Live-run cost: pending live run. Repository: https://github.com/mrrishit909/changeproof
+Live URL: https://changeproof.mrrishit909.workers.dev. Live-run cost: pending live run. Repository: https://github.com/mrrishit909/changeproof
 
 ## The buyer decision
 
