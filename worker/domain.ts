@@ -127,6 +127,17 @@ export async function compareView(db: Sql, who: Who, before: string, after: stri
   };
 }
 
+/* ---------- the one model request, shared by the live job and the operator evaluation route ---------- */
+
+export type Evidence = ReturnType<typeof buildEvidence>;
+// Same system prompt, same user-message builder, same schema, same output allowance, whoever asks. ev.user is already
+// redacted text; pixels are added only here, from frames the runner masked and bounded (none when no loader is given).
+export async function askModel(db: Sql, env: { ANTHROPIC_API_KEY?: string }, ev: Evidence, o: { runId: string; purpose: string; model: string; loadFrame?: (run: string, frame: string) => Promise<Uint8Array | null> }) {
+  const body = userBlocks(ev.user, await Promise.all(ev.images.map(async (ref) => ({ ref, bytes: o.loadFrame ? await o.loadFrame(ref.run_id, ref.frame_id) : null }))));
+  ev.sent.image_frame_ids = body.sent;
+  return meteredClaude(env, db, { runId: o.runId, purpose: o.purpose, model: o.model, promptVersion: PROMPT_VERSION, system: EXPLAIN_SYSTEM, user: body.blocks, schema: Explanation, maxTokens: MAX_OUTPUT_TOKENS });
+}
+
 /* ---------- jobs ---------- */
 
 class JobFailure extends Error { constructor(public code: string, public detail?: object) { super(code); } }
@@ -163,13 +174,10 @@ export async function runJob(db: Sql, env: { ANTHROPIC_API_KEY?: string; CLAUDE_
         runId = `recorded:${id}`; model = recorded.model;
       } else {
         runId = `${ws}:${id}`; model = env.CLAUDE_MODEL ?? DEFAULT_MODEL;
-        // ev.user is already redacted text. Pixels are added only now, from frames the runner masked and bounded.
-        const body = userBlocks(ev.user, await Promise.all(ev.images.map(async (ref) => ({ ref, bytes: loadFrame ? await loadFrame(ref.run_id, ref.frame_id) : null }))));
-        ev.sent.image_frame_ids = body.sent;
         let timer: ReturnType<typeof setTimeout> | undefined;
         // A timeout fails the job here. The ledger keeps the reservation until the call settles or a person reconciles it.
         const r = await Promise.race([
-          meteredClaude(env, db, { runId, purpose: "explain", model, promptVersion: PROMPT_VERSION, system: EXPLAIN_SYSTEM, user: body.blocks, schema: Explanation, maxTokens: MAX_OUTPUT_TOKENS }),
+          askModel(db, env, ev, { runId, purpose: "explain", model, loadFrame }),
           new Promise<never>((_, no) => { timer = setTimeout(() => no(new JobFailure("timeout")), LIVE_TIMEOUT_MS); }),
         ]).finally(() => clearTimeout(timer));
         if (!r.ok) throw new JobFailure(r.reason);
