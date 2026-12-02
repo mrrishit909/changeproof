@@ -1,6 +1,11 @@
 // copied from bidpilot@2ff7bc9
-// local change (changeproof): the duration of the model request is recorded on the ledger row as latency_ms
-// (migration 0005_latency.sql) and returned as latencyMs. Nothing else differs from the copied file.
+// local changes (changeproof), nothing else differs from the copied file:
+// 1. The duration of the model request is recorded on the ledger row as latency_ms (migration 0005) and returned as latencyMs.
+// 2. The request goes out with messages.create and the answer is parsed here, not by the SDK's parse helper. That helper
+//    throws when the model's JSON misses the schema or is cut off, which lost the usage of a response that had arrived
+//    and left its reservation "unknown". Now every response that arrives is settled, and a schema miss is "malformed".
+// 3. A failed request records what kind of failure it was (SDK error class and HTTP status, never provider text) on the
+//    ledger row as error_kind (migration 0006) and throws ProviderCallFailed carrying the same.
 // The only module allowed to call the Anthropic SDK. Every paid call is
 // reserved against the ledger first and settled from response usage after.
 import Anthropic from "@anthropic-ai/sdk";
@@ -79,9 +84,19 @@ export function pricesStale(now = new Date()): boolean {
   return (now.getTime() - Date.parse(PRICES.checkedOn)) / 86_400_000 > PRICES.maxAgeDays;
 }
 
+// What kind of failure a request ended in, from the error's class and status only. Provider messages can quote the prompt, so they are never kept.
+export function errorKind(e: unknown): { kind: string; status: number | null } {
+  const name = e instanceof Error ? (e.constructor?.name || e.name || "Error") : "non_error";
+  const status = e instanceof Anthropic.APIError && typeof e.status === "number" ? e.status : null;
+  return { kind: /Timeout/i.test(name) ? "timeout" : /^[A-Za-z]{1,40}$/.test(name) ? name : "Error", status };
+}
+export class ProviderCallFailed extends Error {
+  constructor(public kind: string, public status: number | null, public ledgerStatus: "released" | "unknown") { super(`provider call failed: ${kind}${status ? " " + status : ""}`); }
+}
+
 export type MeteredResult<T> =
   | { ok: true; data: T; runId: string; model: string; promptVersion: string; costNano: number; latencyMs: number }
-  | { ok: false; reason: "refusal" | "truncated" | "malformed"; runId: string; costNano: number; latencyMs: number };
+  | { ok: false; reason: "refusal" | "truncated" | "malformed"; detail?: string; runId: string; costNano: number; latencyMs: number };
 
 export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KEY?: string }, db: Db, a: {
   runId: string; purpose: string; model: string; promptVersion: string;
@@ -107,18 +122,18 @@ export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KE
   const sentAt = Date.now();
   const tookMs = async () => { const ms = Date.now() - sentAt; await db.run("UPDATE ledger SET latency_ms = ? WHERE run_id = ?", ms, a.runId).catch(() => 0); return ms; };
   try {
-    res = await client.messages.parse({
+    res = await client.messages.create({
       model: a.model, max_tokens: a.maxTokens, system: a.system, messages,
       output_config: { effort: "low", format: zodOutputFormat(a.schema) },
     });
   } catch (e) {
     await tookMs();
-    if (e instanceof Anthropic.APIError && typeof e.status === "number" && e.status >= 400 && e.status < 500) {
-      await release(db, a.runId, reservedNano);
-    } else {
-      await markUnknown(db, a.runId);
-    }
-    throw e;
+    const k = errorKind(e);
+    // A 4xx means the provider rejected the request before doing work: nothing was billed, so the reservation is freed.
+    const released = k.status !== null && k.status >= 400 && k.status < 500;
+    if (released) await release(db, a.runId, reservedNano); else await markUnknown(db, a.runId);
+    await db.run("UPDATE ledger SET error_kind = ? WHERE run_id = ?", `${k.kind}${k.status ? " " + k.status : ""}`, a.runId).catch(() => 0);
+    throw new ProviderCallFailed(k.kind, k.status, released ? "released" : "unknown");
   }
   const u = res.usage;
   const cw = u.cache_creation_input_tokens ?? 0, cr = u.cache_read_input_tokens ?? 0;
@@ -130,6 +145,13 @@ export async function meteredClaude<S extends z.ZodType>(env: { ANTHROPIC_API_KE
   const base = { runId: a.runId, costNano, latencyMs: await tookMs() };
   if (res.stop_reason === "refusal") return { ok: false, reason: "refusal", ...base };
   if (res.stop_reason === "max_tokens") return { ok: false, reason: "truncated", ...base };
-  if (res.parsed_output == null) return { ok: false, reason: "malformed", ...base };
-  return { ok: true, data: res.parsed_output as z.infer<S>, model: a.model, promptVersion: a.promptVersion, ...base };
+  // The response has arrived and is paid for. Whatever is wrong with its content is a result, not an exception.
+  const text = res.content.find((b) => b.type === "text");
+  if (!text || text.type !== "text") return { ok: false, reason: "malformed", detail: "no_text_block", ...base };
+  let json: unknown;
+  try { json = JSON.parse(text.text); } catch { return { ok: false, reason: "malformed", detail: "not_json", ...base }; }
+  const parsed = a.schema.safeParse(json);
+  // The detail names schema paths and rule codes (for example "observed_failure.text too_big"), never the model's text.
+  if (!parsed.success) return { ok: false, reason: "malformed", detail: `schema: ${parsed.error.issues.slice(0, 4).map((i) => `${i.path.join(".")} ${i.code}`).join("; ")}`, ...base };
+  return { ok: true, data: parsed.data as z.infer<S>, model: a.model, promptVersion: a.promptVersion, ...base };
 }

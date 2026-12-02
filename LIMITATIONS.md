@@ -30,4 +30,6 @@ Stated plainly. Nothing here is hidden elsewhere.
 - Frames imported over HTTP are stored in D1 as base64, 200 KB each. Fine for a pilot, wrong for volume.
 - List endpoints parse every stored bundle of a workspace (capped at 200 runs). That is the first bottleneck (see `evidence/scale.md`).
 - The export ZIP is built in the request, uncompressed.
-- The prose check on model output is a pattern list. It rejects some harmless sentences and cannot catch every phrasing of a command.
+- The prose check on model output is a pattern list. After the first live evaluation it was narrowed to things shaped like a command, a web address, markup or a code call, so the runner's own "page.click: Timeout" and ordinary sentences pass. It can still miss a command written in an unusual way, and it refuses any host name, including one that appears in the evidence.
+- Three live Haiku requests in the first evaluation ended as `provider_error` with the reservation held as unknown. The cause was not recorded then. One code path that produces exactly that was found and removed (the SDK helper threw when an answer that had arrived missed the schema or was cut off); whether it was the cause is not proven. Failures now record the error class and HTTP status.
+- Evaluation bundles written before console lines carried an attempt are sent with the attempt "not recorded". The model cannot compare attempts on those.

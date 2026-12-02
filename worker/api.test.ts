@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import recorded from "../fixtures/recorded-explanations.json";
 import { evidenceIds, stepStatus, tally, type Bundle } from "../shared/verdict";
 import { EVIDENCE, FIXTURE_ORIGIN, runJob, seedDemo } from "./domain";
-import { buildEvidence, checkExplanation, unsafeProse } from "./explain";
+import { EXPLAIN_SYSTEM, buildEvidence, checkExplanation, unsafeProse } from "./explain";
 import app from "./index";
 import { d1 } from "./lib";
 
@@ -299,16 +299,28 @@ describe("the explanation step", () => {
 
   it("rejects prose that carries a command, a URL or script, and accepts plain words", () => {
     const e = buildEvidence(ev("r-2291-p-01").head, ev("r-2304-p-01").head), good = recorded.items["r-2291-p-01>r-2304-p-01"];
-    const bad = ["Run `npx playwright test` against the target.", "Run npx playwright test --project=webkit", "curl the orders endpoint", "Open https://example.com/checkout and click Pay.", "See www.fernhill.test for details", "Visit staging.fernhill.test",
-      "rm -rf node_modules && npm ci", "git reset --hard HEAD~1", "node runner/run.ts --target production", "Use page.goto('/admin') then click", "await page.click('[data-test=pay]')", "<script>alert(1)</script>", "Set onclick=steal()", "document.cookie should be read", "javascript:alert(1)", "bash deploy.sh", "sudo reboot the runner", "$(cat /etc/passwd)"];
-    for (const t of bad) {
-      expect(unsafeProse(t), t).not.toBeNull();
-      expect(checkExplanation({ ...good, suggested_next_check: t }, e.validIds), t).toEqual({ ok: false, code: "malformed", unknown_ids: [] });
+    const bad: [string, string][] = [["Run npx playwright test --project=webkit", "shell"], ["Use curl -s on the orders endpoint", "shell"], ["Open https://example.com/checkout and click Pay.", "url"], ["See www.fernhill.test for details", "url"], ["Visit staging.fernhill.test", "url"],
+      ["rm -rf node_modules && npm ci", "shell"], ["git reset --hard HEAD~1", "shell"], ["node runner/run.ts --target production", "shell"], ["Use page.goto('/admin') then click", "script"], ["await page.click('[data-test=pay]')", "script"], ["<script>alert(1)</script>", "script"],
+      ["Set onclick=steal()", "script"], ["document.querySelector('.pay').click() would show it", "script"], ["javascript:alert(1)", "url"], ["bash deploy.sh", "shell"], ["sudo reboot the runner", "shell"], ["$(cat /etc/passwd)", "shell"], ["pipe it: cat log | sh", "shell"], ["npm run e2e", "shell"], ["fetch('/api/orders') from the console", "script"]];
+    for (const [t, rule] of bad) {
+      expect(unsafeProse(t), t).toBe(rule);
+      expect(checkExplanation({ ...good, suggested_next_check: t }, e.validIds), t).toEqual({ ok: false, code: "unsafe_text", rule, field: "suggested_next_check", unknown_ids: [] });
     }
-    expect(checkExplanation({ ...good, confidence_limits: ["Supported.", "Then run curl against it."] }, e.validIds)).toMatchObject({ ok: false, code: "malformed" });
-    expect(checkExplanation({ ...good, possible_explanation: { ...good.possible_explanation, text: "Fetch http://127.0.0.1:8799/api/orders to confirm." } }, e.validIds)).toMatchObject({ ok: false, code: "malformed" });
+    expect(checkExplanation({ ...good, confidence_limits: ["Supported.", "Then run curl -v against it."] }, e.validIds)).toEqual({ ok: false, code: "unsafe_text", rule: "shell", field: "confidence_limits.1", unknown_ids: [] });
+    expect(checkExplanation({ ...good, possible_explanation: { ...good.possible_explanation, text: "Fetch http://127.0.0.1:8799/api/orders to confirm." } }, e.validIds)).toMatchObject({ ok: false, code: "unsafe_text", rule: "url", field: "possible_explanation.text" });
+    // Ordinary English and the runner's own words are not commands. Each of these was wrongly rejected by the first version of the rule.
     for (const t of ["Rerun step 07 on build 2304 at 360 and 430 wide, once with the page scrolled to its end.", "Repeat step 05 on both builds ten times and compare how often the first attempt passes.", "The runner's error names div.promo-bar; the assertion 2304-P-07.asr failed 3 of 3 times.",
-      "Ask whoever wrote the change whether the bar is meant to be fixed below 480 pixels - a person decides."]) expect(unsafeProse(t), t).toBeNull();
+      "Ask whoever wrote the change whether the bar is meant to be fixed below 480 pixels - a person decides.", "The heading was not visible on the page. The runner timed out after 1500 ms.", "There is nothing in the console (no errors) for this step.", "Reload the window. Then compare the two totals.",
+      "The fetch (POST) to the orders path was never sent.", "page.click: Timeout 2000ms exceeded, on all three attempts.", "locator.click timed out while the toast was on top.", "The import (signed) arrived before the process (step 03) began.", "Whether the docker image or the node version changed is not recorded.",
+      "The selector [data-test=pay] matched, and `div.promo-bar` is the element on top.", "A curl of the endpoint is outside what these records show.", "Check the git history of the form component for the renamed hook.", "The request to /api/quote took 4.2 s, over the 1.5 s window."]) expect(unsafeProse(t), t).toBeNull();
+    // Backticks are refused only in the next check, where they mark something to type.
+    expect(checkExplanation({ ...good, observed_failure: { ...good.observed_failure, text: "The element `div.promo-bar` took the click." } }, e.validIds)).toMatchObject({ ok: true });
+    expect(checkExplanation({ ...good, suggested_next_check: "Rerun with `div.promo-bar` hidden." }, e.validIds)).toEqual({ ok: false, code: "unsafe_text", rule: "code_format", field: "suggested_next_check", unknown_ids: [] });
+    // An ID written in a sentence must be one the model was shown; a shown one is fine.
+    expect(checkExplanation({ ...good, suggested_next_check: "Compare 2304-P-07.asr with 2304-P-03.net1 by hand." }, e.validIds)).toEqual({ ok: false, code: "unknown_id_in_prose", field: "suggested_next_check", unknown_ids: ["2304-P-03.net1"] });
+    expect(checkExplanation({ ...good, suggested_next_check: "Compare 2304-P-07.asr with 2291-P-07.asr by hand." }, e.validIds)).toMatchObject({ ok: true });
+    // The prompt states what the gate enforces.
+    for (const said of ["every ID you write inside a sentence", "web address or host name", "command line", "at most 900 characters", "This applies to every field", "not recorded"]) expect(EXPLAIN_SYSTEM).toContain(said);
     for (const out of Object.values(recorded.items)) for (const t of [out.observed_failure.text, out.possible_explanation?.text ?? "", ...out.confidence_limits, out.suggested_next_check]) expect(unsafeProse(t), t).toBeNull();
   });
 
@@ -322,6 +334,7 @@ describe("the explanation step", () => {
     expect(checkExplanation({ ...good, outcome: "passed" }, e.validIds)).toMatchObject({ ok: false, code: "malformed" });
     expect(checkExplanation("PASS", e.validIds)).toMatchObject({ ok: false, code: "malformed" });
     const insufficient = checkExplanation({ ...good, outcome: "insufficient_evidence" }, e.validIds);
+    expect(checkExplanation({ ...good, outcome: "insufficient_evidence", possible_explanation: { text: "discarded", evidence_ids: ["2304-P-99"] } }, e.validIds)).toMatchObject({ ok: true, data: { possible_explanation: null } });
     expect(insufficient).toMatchObject({ ok: true, data: { possible_explanation: null } });
   });
 
@@ -331,7 +344,7 @@ describe("the explanation step", () => {
     const first = await w.call("POST", "/api/explanations", s.cookie, req);
     expect([first.status, first.json.job.status, first.json.job.mode]).toEqual([202, "reviewable", "recorded"]);
     const result = JSON.parse(first.json.job.result);
-    expect(result).toMatchObject({ recorded: true, model: "recorded", prompt_version: "explain-v3", explanation: { outcome: "explained" }, sent: { profile: "phone-390" } });
+    expect(result).toMatchObject({ recorded: true, model: "recorded", prompt_version: "explain-v4", explanation: { outcome: "explained" }, sent: { profile: "phone-390" } });
     expect((await w.call("POST", "/api/explanations", s.cookie, req)).json).toMatchObject({ reused: true });
     expect(w.count("SELECT COUNT(*) AS n FROM jobs WHERE workspace_id = ?", s.ws)).toBe(1);
     expect(w.count("SELECT COUNT(*) AS n FROM ledger")).toBe(0);   // recorded mode never touches the spend ledger
@@ -479,7 +492,7 @@ describe("shareable sanitized report", () => {
     expect(html).not.toMatch(/<script|<img src=x/);
     expect(html).toContain("&lt;script&gt;alert(3)&lt;/script&gt;");                        // a person's reason is escaped
     // The model answer with markup never got that far: it is rejected before it is stored.
-    expect((await w.call("GET", "/api/jobs/markup-job-01", s.cookie)).json.job).toMatchObject({ status: "failed", error: "malformed" });
+    expect((await w.call("GET", "/api/jobs/markup-job-01", s.cookie)).json.job).toMatchObject({ status: "failed", error: "unsafe_text", result: JSON.stringify({ rejected_ids: [], rule: "script", field: "suggested_next_check" }) });
     expect(html).not.toContain("alert(2)");
   });
 });
@@ -498,7 +511,7 @@ describe("run detail, triage and journeys", () => {
     expect((await w.call("GET", "/api/runs/r-2304-d-01", (await w.start()).cookie)).status).toBe(200);   // each workspace has its own copy
     // Console lines and requests name the attempt they happened in, so the attempts of the flaky step can be told apart.
     expect([...new Set(d.steps[4]!.network.map((n) => n.attempt))]).toEqual([1]);            // the delivery calls were made once, in attempt 1; attempt 2 only re-read the total
-    expect(d.steps.every((x) => [...x.console, ...x.network].every((e) => Number.isInteger(e.attempt) && e.attempt >= 1 && e.attempt <= Math.max(1, x.attempts.length)))).toBe(true);
+    expect(d.steps.every((x) => [...x.console, ...x.network].every((e) => Number.isInteger(e.attempt) && e.attempt! >= 1 && e.attempt! <= Math.max(1, x.attempts.length)))).toBe(true);
     expect((await w.call("GET", "/api/runs/r-2304-d-01", s.cookie)).json.explanations).toEqual([]);
     await w.call("POST", "/api/explanations", s.cookie, { idempotency_key: key("for-run-detail"), before_run: "r-2291-d-01", after_run: "r-2304-d-01" });
     expect((await w.call("GET", "/api/runs/r-2304-d-01", s.cookie)).json.explanations).toMatchObject([{ id: key("for-run-detail"), status: "reviewable", mode: "recorded", latency_ms: null }]);

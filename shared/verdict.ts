@@ -11,8 +11,9 @@ export type Step = {
   assertion: { text: string };
   attempts: Attempt[];
   // Each console line and request names the attempt it happened in, so the attempts of a retried step can be compared.
-  console: { attempt: number; level: string; text: string }[];
-  network: { attempt: number; method: string; path: string; status: number | null; ms: number | null }[];
+  // The runner always records it. null means "not recorded": a bundle from before attempts were stamped, never a guess.
+  console: { attempt: number | null; level: string; text: string }[];
+  network: { attempt: number | null; method: string; path: string; status: number | null; ms: number | null }[];
   frame: Frame | null;
   marks: Mark[];
 };

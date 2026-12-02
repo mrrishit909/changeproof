@@ -64,8 +64,8 @@ export function Lanes({ run, step, side, n }: { run: Bundle | null; step: Step |
       {st === "fail" && <span className="ln ms">expected: {step.assertion.text}</span>}
       {step.attempts.length > 1 && <ol className="att">{step.attempts.map((a) => <li key={a.n}>attempt {a.n} of {step.attempts.length}: {a.result.toUpperCase()}{!a.error ? "" : st === "fail" && a.error === step.attempts[step.attempts.length - 1]!.error ? ", same error" : `, ${a.error}`}, {a.ms} ms (kept)</li>)}</ol>}
     </>)}
-    {lane(3, "Console", null, step.console.length ? step.console.map((c, i) => <span className={`ln lv-${c.level}`} data-id={`${id}.con${i + 1}`} key={i}><span className="ms">con{i + 1}{step.attempts.length > 1 ? ` a${c.attempt}` : ""}</span> [{c.level}] {c.text}</span>) : <span className="none">no console output</span>)}
-    {lane(4, "Network", null, step.network.length ? step.network.map((q, i) => <span className="ln" data-id={`${id}.net${i + 1}`} key={i}><span className="ms">net{i + 1}{step.attempts.length > 1 ? ` a${q.attempt}` : ""}</span> {q.method} {q.path} <b>{q.status ?? "no response"}</b> <Ms ms={q.ms} /></span>) : <span className="none">no requests</span>)}
+    {lane(3, "Console", null, step.console.length ? step.console.map((c, i) => <span className={`ln lv-${c.level}`} data-id={`${id}.con${i + 1}`} key={i}><span className="ms">con{i + 1}{step.attempts.length > 1 ? ` a${c.attempt ?? "?"}` : ""}</span> [{c.level}] {c.text}</span>) : <span className="none">no console output</span>)}
+    {lane(4, "Network", null, step.network.length ? step.network.map((q, i) => <span className="ln" data-id={`${id}.net${i + 1}`} key={i}><span className="ms">net{i + 1}{step.attempts.length > 1 ? ` a${q.attempt ?? "?"}` : ""}</span> {q.method} {q.path} <b>{q.status ?? "no response"}</b> <Ms ms={q.ms} /></span>) : <span className="none">no requests</span>)}
   </>;
 }
 

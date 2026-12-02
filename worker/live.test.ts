@@ -2,19 +2,23 @@
 import { createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readdirSync, readFileSync } from "node:fs";
+import Anthropic from "@anthropic-ai/sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import recorded from "../fixtures/recorded-explanations.json";
 import type { Bundle } from "../shared/verdict";
 
-const sdk = vi.hoisted(() => ({ requests: [] as any[], counted: [] as any[], reply: null as any }));
+const sdk = vi.hoisted(() => ({ requests: [] as any[], counted: [] as any[], reply: null as any, fail: null as any }));
 vi.mock("@anthropic-ai/sdk", () => {
-  class APIError extends Error { status?: number; }
+  class APIError extends Error { status?: number; constructor(status?: number, message = "provider message that must never be stored") { super(message); this.status = status; } }
+  class OverloadedError extends APIError {}
+  class BadRequestError extends APIError {}
+  class APIConnectionTimeoutError extends APIError {}
   class Anthropic {
-    static APIError = APIError;
+    static APIError = APIError; static OverloadedError = OverloadedError; static BadRequestError = BadRequestError; static APIConnectionTimeoutError = APIConnectionTimeoutError;
     constructor(public opts: unknown) {}
     messages = {
       countTokens: async (req: unknown) => { sdk.counted.push(req); return { input_tokens: 4200 }; },
-      parse: async (req: unknown) => { sdk.requests.push(req); await new Promise((r) => setTimeout(r, 30)); return sdk.reply; },
+      create: async (req: unknown) => { sdk.requests.push(req); await new Promise((r) => setTimeout(r, 30)); if (sdk.fail) throw sdk.fail; const { parsed_output, text, ...rest } = sdk.reply; return { ...rest, content: text !== undefined ? [{ type: "text", text }] : parsed_output == null ? [] : [{ type: "text", text: JSON.stringify(parsed_output) }] }; },
     };
   }
   return { default: Anthropic };
@@ -41,7 +45,7 @@ const png = (run: string, frame: string) => new Uint8Array(readFileSync(new URL(
 const answer = recorded.items["r-2291-p-01>r-2304-p-01"];
 
 describe("live explanation request (mocked client)", () => {
-  beforeEach(() => { sdk.requests.length = 0; sdk.counted.length = 0; sdk.reply = { parsed_output: answer, stop_reason: "end_turn", usage: { input_tokens: 4200, output_tokens: 600 }, _request_id: "req_mock" }; });
+  beforeEach(() => { sdk.requests.length = 0; sdk.counted.length = 0; sdk.fail = null; sdk.reply = { parsed_output: answer, stop_reason: "end_turn", usage: { input_tokens: 4200, output_tokens: 600 }, _request_id: "req_mock" }; });
 
   async function seed(patch: (b: Bundle) => void = () => {}) {
     const w = world();
@@ -91,7 +95,7 @@ describe("live explanation request (mocked client)", () => {
     expect(JSON.stringify(req)).not.toContain("test-key-never-sent");
 
     const result = JSON.parse(job(w).result!);
-    expect(result).toMatchObject({ recorded: false, model: "claude-haiku-5-5", prompt_version: "explain-v3", sent: { image_frame_ids: ["2291-P-07", "2304-P-07"] } });
+    expect(result).toMatchObject({ recorded: false, model: "claude-haiku-5-5", prompt_version: "explain-v4", sent: { image_frame_ids: ["2291-P-07", "2304-P-07"] } });
     expect(w.raw.prepare("SELECT status, input_tokens, output_tokens, settled_nano, request_id FROM ledger").all()).toEqual([{ status: "settled", input_tokens: 4200, output_tokens: 600, settled_nano: 4200 * 100 + 600 * 500, request_id: "req_mock" }]);
     // The request's duration is recorded on the ledger row and carried into the result.
     const lat = (w.raw.prepare("SELECT latency_ms FROM ledger").get() as { latency_ms: number }).latency_ms;
@@ -104,7 +108,7 @@ describe("live explanation request (mocked client)", () => {
 
   it("a model answer that cites a missing ID, is cut off, or is refused never becomes a result", async () => {
     for (const [reply, code] of [
-      [{ parsed_output: { ...answer, suggested_next_check: "Run npx playwright test --headed against https://shop.example" }, stop_reason: "end_turn" }, "malformed"],
+      [{ parsed_output: { ...answer, suggested_next_check: "Run npx playwright test --headed against https://shop.example" }, stop_reason: "end_turn" }, "unsafe_text"],
       [{ parsed_output: { ...answer, observed_failure: { text: "x", evidence_ids: ["2304-P-99.asr"] } }, stop_reason: "end_turn" }, "unknown_evidence_id"],
       [{ parsed_output: answer, stop_reason: "max_tokens" }, "truncated"],
       [{ parsed_output: null, stop_reason: "refusal" }, "refusal"],
@@ -128,5 +132,37 @@ describe("live explanation request (mocked client)", () => {
     await runJob(w.db, { ANTHROPIC_API_KEY: "k" }, "pilot1", "live-job-0001");   // no frame loader at all
     expect(sdk.requests[0].messages[0].content.map((b: any) => b.type)).toEqual(["text"]);
     expect(JSON.parse(job(w).result!).sent.image_frame_ids).toEqual([]);
+  });
+
+  it("a response that arrives is always settled: an over-long or cut-off answer is a malformed result, never an unknown reservation", async () => {
+    // The model is not bound by the schema's length limits. The SDK's parse helper used to throw on this, after the call was paid for.
+    for (const [reply, detail] of [
+      [{ parsed_output: { ...answer, observed_failure: { text: "x".repeat(901), evidence_ids: ["2304-P-07.asr"] } } }, "schema: observed_failure.text too_big"],
+      [{ parsed_output: { ...answer, confidence_limits: Array.from({ length: 7 }, () => "limit") } }, "schema: confidence_limits too_big"],
+      [{ text: '{"outcome":"explained","observed_failure":{"text":"cut off in the mid' }, "not_json"],
+      [{ parsed_output: null }, "no_text_block"]] as const) {
+      const w = await seed();
+      sdk.reply = { ...reply, stop_reason: "end_turn", usage: { input_tokens: 5000, output_tokens: 900 }, _request_id: "req_mock" };
+      await runJob(w.db, { ANTHROPIC_API_KEY: "k" }, "pilot1", "live-job-0001");
+      expect(job(w), detail).toMatchObject({ status: "failed", error: "malformed", result: JSON.stringify({ detail }) });
+      expect(w.raw.prepare("SELECT status, settled_nano, input_tokens, output_tokens, error_kind FROM ledger").get(), detail).toEqual({ status: "settled", settled_nano: 5000 * 100 + 900 * 500, input_tokens: 5000, output_tokens: 900, error_kind: null });
+      expect(w.raw.prepare("SELECT reserved_nano FROM budget").get()).toEqual({ reserved_nano: 0 });
+    }
+  });
+
+  it("a failed request records its kind and status, never the provider's message; a 4xx is released, anything else stays held", async () => {
+    const A = Anthropic as any;
+    for (const [fail, kind, status, ledger, reserved] of [
+      [new A.OverloadedError(529), "OverloadedError", 529, "unknown", true], [new A.BadRequestError(400), "BadRequestError", 400, "released", false],
+      [new A.APIConnectionTimeoutError(), "timeout", null, "unknown", true], [new TypeError("network down: secret detail"), "TypeError", null, "unknown", true]] as const) {
+      const w = await seed();
+      sdk.fail = fail;
+      await runJob(w.db, { ANTHROPIC_API_KEY: "k" }, "pilot1", "live-job-0001");
+      expect(job(w)).toMatchObject({ status: "failed", error: "provider_error", result: JSON.stringify({ kind, status, ledger_status: ledger }) });
+      const row = w.raw.prepare("SELECT status, error_kind, reserved_nano FROM ledger").get() as { status: string; error_kind: string; reserved_nano: number };
+      expect([row.status, row.error_kind]).toEqual([ledger, status ? `${kind} ${status}` : kind]);
+      expect((w.raw.prepare("SELECT reserved_nano FROM budget").get() as { reserved_nano: number }).reserved_nano).toBe(reserved ? row.reserved_nano : 0);
+      expect(JSON.stringify(w.raw.prepare("SELECT * FROM ledger").all()) + JSON.stringify(job(w))).not.toMatch(/never be stored|secret detail/);
+    }
   });
 });

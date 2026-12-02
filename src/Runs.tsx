@@ -75,7 +75,7 @@ export function Triage() {
 
 /* ---------- run detail ---------- */
 type RunData = { run: Bundle & { imported_at: string; bundle_sha256: string }; triage: (Tri & { step_n: number })[];
-  explanations: { id: string; status: string; mode: string; error: string | null; created_at: string; latency_ms: number | null; model: string | null }[] };
+  explanations: { id: string; status: string; mode: string; error: string | null; created_at: string; latency_ms: number | null; model: string | null; error_kind: string | null }[] };
 
 export function RunDetail({ url }: { url: URL }) {
   const id = url.searchParams.get("id") ?? "";
@@ -141,7 +141,7 @@ export function RunDetail({ url }: { url: URL }) {
         <h2>Explanations requested for this run</h2>
         {!q.data!.explanations.length ? <p className="dim">None yet. An explanation is requested from the comparison screen and never changes anything recorded here.</p>
           : <div className="scroll"><table className="stack"><thead><tr><th>Requested</th><th>Mode</th><th>Outcome</th><th>Model request took</th></tr></thead>
-            <tbody>{q.data!.explanations.map((x) => <tr key={x.id}><td data-l="requested">{fmtStamp(x.created_at)}</td><td data-l="mode">{x.mode}{x.model ? `, ${x.model}` : ""}</td><td data-l="outcome">{x.status}{x.error ? ` (${x.error})` : ""}</td>
+            <tbody>{q.data!.explanations.map((x) => <tr key={x.id}><td data-l="requested">{fmtStamp(x.created_at)}</td><td data-l="mode">{x.mode}{x.model ? `, ${x.model}` : ""}</td><td data-l="outcome">{x.status}{x.error ? ` (${x.error}${x.error_kind ? `: ${x.error_kind}` : ""})` : ""}</td>
               <td data-l="model request took">{x.latency_ms == null ? (x.mode === "recorded" ? "no request: recorded example" : "not recorded") : `${x.latency_ms} ms`}</td></tr>)}</tbody></table></div>}
       </section>
       <p className="note">{NOTE}</p>

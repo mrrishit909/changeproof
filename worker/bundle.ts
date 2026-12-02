@@ -15,18 +15,19 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const px = z.number().int().min(0).max(10_000);
 
 // Strict objects throughout: a bundle that carries a field this schema does not name (a "status", say) is refused.
+const makeBundleSchema = (attempt: z.ZodType<number | null>) => {
 const FrameSchema = z.strictObject({ id: text(40), sha256: z.string().regex(/^[0-9a-f]{64}$/), bytes: z.number().int().min(1).max(MAX_FRAME_BYTES), data: z.string().max(280_000).optional() });
 const StepSchema = z.strictObject({
   n: z.number().int().min(1).max(40), name: text(80).min(1), short: text(16).min(1),
   action: z.strictObject({ text: text(200), ms: z.number().int().min(0).nullable() }),
   assertion: z.strictObject({ text: text(200).min(1) }),
   attempts: z.array(z.strictObject({ n: z.number().int().min(1).max(10), result: z.enum(["pass", "fail"]), error: text(400).nullable(), ms: z.number().int().min(0), at: iso, frame: FrameSchema.nullable().optional() })).max(10),
-  console: z.array(z.strictObject({ attempt: z.number().int().min(1).max(10), level: text(12), text: text(300) })).max(20),
-  network: z.array(z.strictObject({ attempt: z.number().int().min(1).max(10), method: text(8), path: text(160), status: z.number().int().min(100).max(599).nullable(), ms: z.number().int().min(0).nullable() })).max(30),
+  console: z.array(z.strictObject({ attempt, level: text(12), text: text(300) })).max(20),
+  network: z.array(z.strictObject({ attempt, method: text(8), path: text(160), status: z.number().int().min(100).max(599).nullable(), ms: z.number().int().min(0).nullable() })).max(30),
   frame: FrameSchema.nullable(),
   marks: z.array(z.strictObject({ kind: z.enum(["target", "intercept"]), label: text(80), x: px, y: px, w: px, h: px })).max(4),
 });
-export const BundleSchema = z.strictObject({
+return z.strictObject({
   schema: z.literal("changeproof.bundle/1"),
   run_id: z.string().regex(/^[a-z0-9][a-z0-9-]{5,63}$/),
   journey: z.strictObject({ id: z.string().regex(/^[a-z0-9-]{3,64}$/), name: text(120).min(1), version: z.number().int().min(1), sha256: z.string().regex(/^[0-9a-f]{64}$/), reviewed_by: text(80), reviewed_on: day }),
@@ -38,6 +39,12 @@ export const BundleSchema = z.strictObject({
   started_at: iso, finished_at: iso,
   steps: z.array(StepSchema).min(1).max(40),
 });
+};
+const AttemptNo = z.number().int().min(1).max(10);
+// What an import must be: every console line and request says which attempt it happened in.
+export const BundleSchema = makeBundleSchema(AttemptNo);
+// The same shape for a bundle read but never stored (the operator evaluation route): an absent attempt stays absent, as null.
+export const LooseBundleSchema = makeBundleSchema(AttemptNo.nullable().optional().transform((v) => v ?? null) as unknown as z.ZodType<number | null>);
 // The schema and the shared type must describe the same thing; this line fails to compile if they drift.
 const _same = (b: z.infer<typeof BundleSchema>): Bundle => b; void _same;
 
