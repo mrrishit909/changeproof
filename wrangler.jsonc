@@ -3,6 +3,8 @@
   "name": "changeproof",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
+  // Live model. Sonnet 5.5 is the model the held-out evaluation was run on (2026-12-02); the code default stays Haiku.
+  "vars": { "CLAUDE_MODEL": "claude-sonnet-5-5" },
   // Requests that match no file in dist/ fall through to the Worker, which
   // serves the app shell for known routes and a real 404 for the rest.
   "assets": { "directory": "./dist", "binding": "ASSETS" },
