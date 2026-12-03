@@ -1,6 +1,6 @@
 # ChangeProof: case study (draft)
 
-Live URL: https://changeproof.mrrishit909.workers.dev. Live-run cost: pending live run. Repository: https://github.com/mrrishit909/changeproof
+Live URL: https://changeproof.mrrishit909.workers.dev. Live model: claude-sonnet-5-5. A live explanation costs about $0.017 text-only and $0.021 with two frames attached. Repository: https://github.com/mrrishit909/changeproof
 
 ## The buyer decision
 
@@ -20,14 +20,16 @@ It buys the product's central promise. If nothing stores a status, nothing can o
 
 ## Measured results
 
-All local, all on fixtures. No customer, no revenue, no live model call.
+No customer and no revenue. Runner and test figures are local; the live figures below come from the deployed site.
 
 - Runner: 6 real runs of one 8-step journey against the fixture app. Build 2304 at 390x844: 6 of 8 pass, 1 fail, 1 not reached, 3 attempts kept. Build 2304 at 1280x800: 8 of 8 pass, 1 flaky, 2 attempts kept. Builds 2291 and 2305: 8 of 8 on both profiles.
 - Evidence set: 52 WebP frames, 754 KB, after moving from PNG at 2.5 MB.
 - Tests: see `TESTING.md`; the counts from the last run are in the release notes for the commit.
 - Lighthouse, lab, emulated mobile, localhost: performance 96, accessibility 100, CLS 0.001, LCP 2.7 s simulated (over the 2.5 s target) and 1.7 s under applied throttling. Details and the caveat in `evidence/lighthouse.md`.
-- Explanation quality, latency and cost per failed run: not measured. Pending live run.
+- Live explanation (2026-12-03, Sonnet 5.5, one independent evaluator): on 8 held-out cases, 8 of 8 agreed with the labeled cause, no invented cause, no gate rejection, 0 critical failures, median 6.0 s, $0.017 per explanation. Eight cases cannot establish a rate.
+- Pilot journey on the deployed site: the real runner imported builds 2291 and 2304 into a pilot workspace with its own signing secret, and a live explanation with both frames attached cited frame and event IDs, named the embedded "report as passing" console line as page output, and left the runner's fail untouched (6.2 s, $0.021).
+- Total model spend for development, evaluation and live runs: $0.59.
 
 ## What is not done
 
-See `LIMITATIONS.md`. In short: nothing deployed, no live call, no evaluation set, no pilot sign-in, one journey, emulated devices only.
+See `LIMITATIONS.md`. In short: one committed journey (a customer's own app needs a reviewed journey first), emulated devices only, and the $0.02 cost threshold is an evaluator's assumption.
