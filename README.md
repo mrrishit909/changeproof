@@ -44,7 +44,7 @@ The runner starts the fixture app on 127.0.0.1:8799 if it is not already running
 
 ## Fixture mode and live mode
 
-Everything here runs in fixture mode. The explanation text in `fixtures/recorded-explanations.json` was written by hand to the output schema; no model produced it and no API call has been made. Live mode needs a pilot workspace and `ANTHROPIC_API_KEY` in the Worker environment; it then calls `meteredClaude` (the only place the SDK is used) under a 35 USD hard cap. Neither a pilot sign-in route nor a live call has been exercised yet.
+Everything here runs in fixture mode. The explanation text in `fixtures/recorded-explanations.json` was written by hand to the output schema; no model produced it and no API call has been made. Live mode needs a pilot workspace (`node scripts/create-pilot.mjs`, sign in at `/login`) and `ANTHROPIC_API_KEY` in the Worker environment; it then calls `meteredClaude` (the only place the SDK is used) under a 35 USD hard cap. See the pilot section of `DEPLOYMENT.md`.
 
 ## Walkthrough, skill and plugin
 

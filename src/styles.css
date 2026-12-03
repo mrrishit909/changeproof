@@ -319,6 +319,11 @@ dialog[open]{animation:up .2s ease-out}
 .pilot .chk input{margin-top:2px}
 .pilot .btn{justify-self:start}
 .row.fold .rt span{color:var(--ash)}
+.rsecret{display:grid;gap:8px;margin-top:16px;justify-items:start}
+.rsecret input{width:100%;font-family:var(--mono);font-size:13px}
+.rsecret label{font:500 13px/20px var(--sans);color:var(--ash)}
+.login{max-width:420px}
+.pilot input[type=password]{min-height:44px;padding:0 10px;background:var(--g);border:1px solid var(--ash);border-radius:2px;color:var(--c);width:100%}
 .runlink{font:400 13px/20px var(--sans);color:var(--ash)}
 .offer{padding:16px 20px;border:1px dashed var(--ash);margin:8px 0 0;max-width:none}
 .plans .manifest{margin-top:4px;font-size:12px}

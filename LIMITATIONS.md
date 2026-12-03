@@ -4,14 +4,16 @@ Stated plainly. Nothing here is hidden elsewhere.
 
 ## Fixture only
 
-- No live model call has ever been made. Both explanations in the sample are hand-written to the output schema and labeled as recorded.
+- The sample never makes a live call. Both explanations in the sample are hand-written to the output schema and labeled as recorded. Live calls have been made only through the operator evaluation route; the pilot path's live call is tested with a mocked client.
 - The live request path is covered by a test with a mocked client. Real token counts, latency, cost and answer quality are unmeasured.
 - There is no labeled evaluation set and no held-out split yet.
 - "Rerun" in the hosted sample imports a committed runner result. A fresh run needs the local runner or the manual workflow.
 
 ## Not built
 
-- Pilot sign-in (invite codes), tenant quotas, billing, client-branded reports.
+- Tenant quotas, billing, client-branded reports, self-serve sign-up, password reset, member management. A pilot workspace has exactly one owner, created by the operator.
+- A pilot customer's runner can run only the journey committed in this repository. A journey for their own app has to be written, reviewed and committed here (and their preview origin added to `runner/config.json` and to the workspace) before a real run of their product is possible. The pilot path as built is proven with the fixture app.
+- The runner secret of a workspace cannot be rotated on its own.
 - More than one journey; a journey editor (journeys are read only on purpose).
 - Retention cleanup: `retention_days` in the runner config and expired demo sweep exist, but old runs and frames of a pilot workspace are not pruned by code.
 - Rate limiting beyond a flat cap on the pilot-interest table.

@@ -10,7 +10,7 @@ function Page<T>({ title, lede, q, empty, children }: { title: string; lede: Rea
     <p className="lede">{lede}</p>
     {q.loading && !q.data ? <p className="state" aria-busy="true">Loading</p>
       : q.error && !q.data ? <div className="state" role="alert"><p>{q.error.message}</p><button className="btn" onClick={() => void q.reload()}>Try again</button></div>
-      : q.data && empty?.(q.data) ? <div className="state"><p>No run has been imported into this workspace yet.</p><Link className="btn" to="/activity">How to import a run</Link></div>
+      : q.data && empty?.(q.data) ? <div className="state"><p>No run has been imported into this workspace yet. It starts empty: results arrive only as signed imports from your runner.</p><Link className="btn" to="/activity">Set up the runner</Link></div>
       : q.data ? children(q.data) : null}
   </div>;
 }
@@ -97,9 +97,58 @@ type Act = {
   runs: { run_id: string; build_id: string; commit_sha: string; profile_id: string; browser: string; fixture_version: string; started_at: string; imported_at: string; tally: string; verdict: string; attempts: number; bundle_sha256: string }[];
   audit: { id: number; at: string; action: string; subject: string; actor_name: string }[];
   jobs: { id: string; kind: string; status: string; mode: string; error: string | null; created_at: string }[];
-  calls: { runs: number; settled_nano: number }; budget: { cap_nano: number; settled_nano: number; reserved_nano: number; kill: number } | null; budget_visible: boolean;
-  analysis_mode: string; key_configured: boolean; imports_enabled: boolean;
+  calls: { runs: number; settled_nano: number };
+  analysis_mode: string; live: { available: boolean; message: string | null; model: string | null }; imports_enabled: boolean;
+  runner: { workspace_id: string; secret_available: boolean; import_url: string };
 };
+
+// The workspace's runner secret is fetched only when its owner asks for it, and is never kept in the page after leaving.
+function RunnerSecret({ available }: { available: boolean }) {
+  const { session, say } = useApp();
+  const [secret, setSecret] = useState("");
+  const [msg, setMsg] = useState("");
+  if (session?.workspace.kind !== "pilot") return <p className="note">In the sample, runs arrive from the committed evidence set. A pilot workspace gets its own runner secret here.</p>;
+  const show = async () => {
+    try { const r = await api<{ secret: string }>("/api/workspace/runner-secret", "POST", {}); setSecret(r.secret); setMsg(""); say("Runner secret shown."); }
+    catch (e) { setMsg((e as ApiError).message); say((e as ApiError).message); }
+  };
+  return <div className="rsecret">
+    <p className="note">Your runner signs each result with this workspace's secret. It opens this workspace and no other. Set it as CHANGEPROOF_IMPORT_SECRET where the runner runs; do not commit it.</p>
+    {secret ? <><label htmlFor="rsec">Runner secret for this workspace</label><input id="rsec" type="text" readOnly value={secret} onFocus={(e) => e.currentTarget.select()} /><button className="btn" onClick={() => { setSecret(""); say("Runner secret hidden."); }}>Hide</button></>
+      : <button className="btn" aria-disabled={!available} onClick={() => { if (available) void show(); }}>Show runner secret</button>}
+    {!available && <p className="why">Only the workspace owner can see the runner secret.</p>}
+    {msg && <p className="jerr" role="alert">{msg}</p>}
+  </div>;
+}
+
+/* ---------- pilot sign-in ---------- */
+export function Login() {
+  const { reload } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const send = async (e: { preventDefault(): void; currentTarget: HTMLFormElement }) => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    setBusy(true); setMsg("");
+    try {
+      await api("/api/login", "POST", { workspace_id: String(f.get("workspace") ?? ""), invite_code: String(f.get("code") ?? "") });
+      await reload();
+      navigate("/activity");
+    } catch (err) { setMsg((err as ApiError).status === 400 ? "Enter the workspace ID and the invite code you were sent." : (err as ApiError).message); setBusy(false); }
+  };
+  return <div className="wrap page">
+    <h1 tabIndex={-1}>Sign in with your invite code</h1>
+    <p className="lede">Pilot workspaces are created by hand for teams trying ChangeProof on their own runs. The public sample needs no sign-in.</p>
+    <form className="pilot login" onSubmit={(e) => void send(e)}>
+      <label htmlFor="li-ws">Workspace ID</label>
+      <input id="li-ws" name="workspace" type="text" required maxLength={64} autoComplete="username" autoCapitalize="none" spellCheck={false} />
+      <label htmlFor="li-code">Invite code</label>
+      <input id="li-code" name="code" type="password" required minLength={8} maxLength={128} autoComplete="current-password" />
+      <div className="acts"><button className="btn solid" disabled={busy}>{busy ? "Signing in" : "Sign in"}</button><Link className="btn" to="/pricing">Ask about a pilot</Link></div>
+      <p className="jerr" role="alert" id="li-msg" hidden={!msg}>{msg}</p>
+    </form>
+  </div>;
+}
 
 export function Activity() {
   const q = useApi<Act>("/api/activity");
@@ -118,10 +167,12 @@ export function Activity() {
         <dl className="manifest">
           <dt>allowed targets</dt><dd>{d.allowed_targets.map((t) => `${t.origin} (${t.kind})`).join("; ")}</dd>
           <dt>signed import</dt><dd>{d.imports_enabled ? "on: POST /api/imports verifies an HMAC-SHA256 signature with the server secret" : "off: no IMPORT_SECRET is set on this server"}</dd>
-          <dt>run it locally</dt><dd>npm run runner -- --build 2305 --profile phone-390</dd>
-          <dt>and import</dt><dd>npm run runner -- --build 2305 --import local --workspace &lt;workspace id&gt;</dd>
+          <dt>workspace ID</dt><dd id="wsId">{d.runner.workspace_id}</dd>
+          <dt>import address</dt><dd>{d.runner.import_url}</dd>
+          <dt>run and import</dt><dd>CHANGEPROOF_IMPORT_SECRET=&lt;runner secret&gt; npm run runner -- --build &lt;build&gt; --import {d.runner.import_url.includes("localhost") ? "local" : "production"} --workspace {d.runner.workspace_id}</dd>
           <dt>never accepted</dt><dd>a URL, script or command from an issue, a request body or model text</dd>
         </dl>
+        <RunnerSecret available={d.runner.secret_available} />
       </div>
     </section>
     {d.journey && <section className="band">
@@ -137,10 +188,9 @@ export function Activity() {
       <div>
         <h2>AI explanation usage</h2>
         <dl className="manifest">
-          <dt>mode</dt><dd>{d.analysis_mode === "live" ? "live" : "recorded examples only"}{d.key_configured ? "" : " (no API key on this server)"}</dd>
+          <dt>mode</dt><dd>{d.analysis_mode === "live" ? (d.live.available ? `live, model ${d.live.model}` : d.live.message) : "recorded examples only: the sample never makes a paid call"}</dd>
           <dt>explanation jobs</dt><dd>{d.jobs.filter((j) => j.kind === "explain").length} ({d.jobs.filter((j) => j.kind === "explain" && j.status === "failed").length} failed or rejected)</dd>
           <dt>metered calls</dt><dd>{d.calls.runs}, {usd(d.calls.settled_nano)} settled for this workspace</dd>
-          <dt>product budget</dt><dd>{d.budget ? `${usd(d.budget.settled_nano)} settled, ${usd(d.budget.reserved_nano)} reserved, cap ${usd(d.budget.cap_nano)}${d.budget.kill ? ", kill switch on" : ""}` : "visible to a workspace owner only"}</dd>
         </dl>
       </div>
     </section>

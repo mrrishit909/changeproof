@@ -8,7 +8,8 @@ import { Link, navigate, useApp } from "./main";
 
 type Mode = "2up" | "swipe" | "onion";
 type View = "compare" | "list";
-type CompareData = Compare & { analysis_mode: "recorded" | "live" };
+type Live = { available: boolean; reason: string | null; message: string | null; model: string | null };
+type CompareData = Compare & { analysis_mode: "recorded" | "live"; live: Live };
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 const JOB_ERRORS: Record<string, string> = {
@@ -19,7 +20,8 @@ const JOB_ERRORS: Record<string, string> = {
   malformed: "The answer did not match the required shape. It is not shown.",
   no_recording: "No recorded example exists for this pair of runs, and live explanation is not available in this workspace.",
   nothing_to_explain: "Every assertion in this pair passed on the first attempt, so there is nothing to explain.",
-  no_key: "Live explanation is not configured on this server.", cap_reached: "The spending cap for this product has been reached. No call was made.",
+  no_key: "Live explanation is off: no Claude API key is bound to this deployment. No call was made.", prompt_too_large: "The evidence for this pair is too large for one call, so no call was made.",
+  ledger_unavailable: "The spend ledger could not be read, so no call was made.", unknown_model: "The configured model is not in the price table, so no call was made.", duplicate_run: "This request was already made once. Request again.", cap_reached: "The spending cap for this product has been reached. No call was made.",
   kill_switch: "Paid calls are switched off. No call was made.", stale_prices: "The price table is out of date, so no paid call was made.",
   timeout: "The model did not answer in time. Nothing is shown.", refusal: "The model declined to answer. Nothing is shown.", truncated: "The answer was cut off. Nothing is shown.",
   not_comparable: "These two runs come from different environments and are not compared.", provider_error: "The model service returned an error. Nothing is shown.",
@@ -40,14 +42,14 @@ function useJobWatch(job: Job | null | undefined, done: () => void) {
 }
 
 /* ---------- AI explanation: interpretation, structurally apart from the runner box ---------- */
-function AiBox({ pair, job, mode, onCite, reload }: { pair: Pair; job: Job | null; mode: string; onCite: (id: string) => void; reload: () => Promise<void> }) {
+function AiBox({ pair, job, mode, live, onCite, reload }: { pair: Pair; job: Job | null; mode: string; live: Live; onCite: (id: string) => void; reload: () => Promise<void> }) {
   const { canEdit, readOnlyWhy, say, session } = useApp();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   useJobWatch(job, useCallback(() => void reload(), [reload]));
   const { a, b } = pair;
   const odd = !!a && !!b && [...a.steps, ...b.steps].some((s) => statusOf(s) !== "pass");
-  const why = !a || !b ? "Both builds need an imported run on this profile." : pair.why_not ? `Not comparable: ${pair.why_not}.` : !odd ? "Every assertion passed on the first attempt on both builds, so there is nothing to explain." : readOnlyWhy;
+  const why = !a || !b ? "Both builds need an imported run on this profile." : pair.why_not ? `Not comparable: ${pair.why_not}.` : !odd ? "Every assertion passed on the first attempt on both builds, so there is nothing to explain." : readOnlyWhy ?? (mode === "live" && !live.available ? live.message : null);
   const request = async () => {
     if (why || busy || !a || !b) return;
     setBusy(true); setErr("");
@@ -69,7 +71,7 @@ function AiBox({ pair, job, mode, onCite, reload }: { pair: Pair; job: Job | nul
       <h4>Confidence limits</h4><ul>{r.explanation.confidence_limits.map((l, i) => <li key={i}>{l}</li>)}</ul>
       <h4>Suggested next check</h4><p>{r.explanation.suggested_next_check}</p>
       <p className="sent">Sent to the model for {r.sent.profile}: steps {r.sent.steps.map(pad).join(", ")} in full and a one-line record of each other step that passed; {r.sent.assertion_ids.length} assertion records with every attempt; their console and network summaries; runner geometry; frame IDs {r.sent.frame_ids.join(", ")}{r.sent.image_frame_ids?.length ? `; frames ${r.sent.image_frame_ids.join(" and ")} as images` : " (as IDs, not pixels)"}; the change summary. Removed first: {r.sent.removed}.</p>
-      <p className="sent mono">{r.recorded ? "recorded, no model request" : `${r.model}, ${r.latency_ms ?? "?"} ms`} · prompt {r.prompt_version} · {r.before_run} vs {r.after_run}</p>
+      <p className="sent mono">{r.recorded ? "recorded, no model request" : `Live analysis by ${r.model}, ${r.latency_ms ?? "?"} ms`} · prompt {r.prompt_version} · {r.before_run} vs {r.after_run}</p>
     </> : job && ["queued", "running"].includes(job.status) ? <>
       <p aria-busy="true">Explaining from the imported evidence ({job.mode} mode)</p>
       <button className="btn" onClick={() => void cancel()}>Cancel</button>
@@ -78,7 +80,7 @@ function AiBox({ pair, job, mode, onCite, reload }: { pair: Pair; job: Job | nul
       {job?.status === "cancelled" && <p>The last request was cancelled.</p>}
       {!job && <p>No explanation has been requested for this pair of runs.</p>}
       <button className="btn" aria-disabled={!!why || busy} onClick={() => void request()}>{busy ? "Requesting" : job ? "Request again" : "Request explanation"}</button>
-      {why ? <p className="why">{why}</p> : <p className="why">{mode === "live" ? "Makes one metered model call." : "This workspace replays a recorded example through the same checks. No model call is made."}</p>}
+      {why ? <p className="why" id="aiWhy">{why}</p> : <p className="why" id="aiWhy">{mode === "live" ? `Live explanation is available. This makes one metered call to ${live.model}.` : "This workspace replays a recorded example through the same checks. No model call is made."}</p>}
       {err && <p className="jerr" role="alert">{err}</p>}
     </>}
   </section>;
@@ -371,7 +373,7 @@ export function Workspace({ url }: { url: URL }) {
         <aside className="rail" aria-label="Runner result, explanation and decision">
           <FactBox pair={pair} onCite={showCite} />
           {pair.b && <p className="runlink"><Link to={`/run?id=${pair.b.run_id}#step-${step}`}>Run detail: every attempt with its frame</Link> · <Link to="/triage">Triage</Link></p>}
-          {!small && <AiBox pair={pair} job={job} mode={data.analysis_mode} onCite={showCite} reload={cmp.reload} />}
+          {!small && <AiBox pair={pair} job={job} mode={data.analysis_mode} live={data.live} onCite={showCite} reload={cmp.reload} />}
           <Decision data={data} pairs={pairs} vp={vp} step={step} reload={cmp.reload} />
         </aside>
       </div>
@@ -385,7 +387,7 @@ export function Workspace({ url }: { url: URL }) {
     </div>
     <dialog id="sheet" ref={sheet} aria-labelledby="sheetH" onClose={() => { if (citing.current) citing.current = false; else explainBtn.current?.focus(); }} onClick={(e) => { if (e.target === sheet.current) sheet.current?.close(); }}>
       <div className="sh"><h2 id="sheetH">Runner result and explanation</h2><button className="btn" onClick={() => sheet.current?.close()}>Close</button></div>
-      <div id="sheetBody">{small && <><FactBox pair={pair} onCite={showCite} /><AiBox pair={pair} job={job} mode={data.analysis_mode} onCite={showCite} reload={cmp.reload} /></>}</div>
+      <div id="sheetBody">{small && <><FactBox pair={pair} onCite={showCite} /><AiBox pair={pair} job={job} mode={data.analysis_mode} live={data.live} onCite={showCite} reload={cmp.reload} /></>}</div>
     </dialog>
   </div>;
 }

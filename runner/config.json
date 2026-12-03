@@ -4,7 +4,7 @@
     "fixture": { "origin": "http://127.0.0.1:8799", "kind": "fixture" },
     "preview": { "origin": null, "kind": "owned-preview" }
   },
-  "import_origins": { "local": "http://localhost:8789" },
+  "import_origins": { "local": "http://localhost:8789", "production": "https://changeproof.mrrishit909.workers.dev" },
   "concurrency": 2,
   "max_attempts": 3,
   "action_timeout_ms": 2000,
