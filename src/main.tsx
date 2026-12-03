@@ -7,6 +7,7 @@ import { Landing } from "./Landing";
 // The entry route ships the landing only. Every workspace screen loads on demand.
 const Pages = () => import("./Pages"), Runs = () => import("./Runs");
 const Activity = lazy(() => Pages().then((m) => ({ default: m.Activity }))), NotFound = lazy(() => Pages().then((m) => ({ default: m.NotFound })));
+const Login = lazy(() => Pages().then((m) => ({ default: m.Login })));
 const Pricing = lazy(() => Pages().then((m) => ({ default: m.Pricing }))), Releases = lazy(() => Pages().then((m) => ({ default: m.Releases }))), Reports = lazy(() => Pages().then((m) => ({ default: m.Reports })));
 const Journeys = lazy(() => Runs().then((m) => ({ default: m.Journeys }))), RunDetail = lazy(() => Runs().then((m) => ({ default: m.RunDetail }))), Triage = lazy(() => Runs().then((m) => ({ default: m.Triage })));
 const Workspace = lazy(() => import("./Workspace").then((m) => ({ default: m.Workspace })));
@@ -33,7 +34,7 @@ export const SAMPLE = "/compare?before=2291&after=2304&vp=p&step=7";
 const NAV = [["/", "Overview"], ["/releases", "Releases"], ["/compare", "Comparison"], ["/triage", "Triage"], ["/activity", "Runs"], ["/journeys", "Journeys"], ["/reports", "Reports"], ["/pricing", "Pricing"]] as const;
 const TITLES: Record<string, string> = { "/": "ChangeProof: the same journey, before and after a release", "/releases": "Releases · ChangeProof", "/compare": "Compare builds · ChangeProof",
   "/reports": "Release reports · ChangeProof", "/activity": "Runs and activity · ChangeProof", "/pricing": "Pricing (a hypothesis) · ChangeProof", "/triage": "Triage of failed and flaky steps · ChangeProof",
-  "/journeys": "Reviewed journeys (read only) · ChangeProof", "/run": "Run detail · ChangeProof" };
+  "/journeys": "Reviewed journeys (read only) · ChangeProof", "/run": "Run detail · ChangeProof", "/login": "Pilot sign-in · ChangeProof" };
 
 // Shown by any screen that needs a workspace when there is none yet. Starting the sample is always an explicit act.
 export function Gate({ children }: { children: ReactNode }) {
@@ -46,6 +47,7 @@ export function Gate({ children }: { children: ReactNode }) {
     <h1 tabIndex={-1}>Open the sample workspace</h1>
     <p>This screen reads a sample workspace: two builds of an owned fixture shop, imported from a real runner. Nothing to sign up for. It is yours alone and expires after a day.</p>
     <button className="go" disabled={busy} onClick={async () => { setBusy(true); await start(); setBusy(false); }}>{busy ? "Starting the sample" : "Start the sample"}</button>
+    <p className="note">Invited to a pilot? <Link to="/login">Sign in with your invite code</Link>.</p>
   </div></div>;
 }
 
@@ -87,6 +89,8 @@ function App() {
   };
 
   const small = useMedia("(max-width:760px)");
+  const pilot = session?.workspace.kind === "pilot";
+  const signOut = async () => { setBusy(true); try { await api("/api/logout", "POST"); } finally { location.assign("/"); } };
   const controls = session && <>
     <label><span>Acting as</span>
       <select value={session.member.id} disabled={busy || session.workspace.kind !== "demo"} onChange={(e) => void act("actor", e.target.value)}>
@@ -94,6 +98,7 @@ function App() {
       </select>
     </label>
     {session.workspace.kind === "demo" && <button className="btn" disabled={busy} onClick={() => void act("reset")}>Restore sample</button>}
+    {pilot && <button className="btn" disabled={busy} onClick={() => void signOut()}>Sign out</button>}
   </>;
 
   return (
@@ -103,24 +108,24 @@ function App() {
         <header className="bar">
           <Link className="wm" to="/"><i aria-hidden="true" />ChangeProof</Link>
           <nav aria-label="Views">
-            {NAV.map(([to, label]) => <Link key={to} to={to === "/compare" && path !== "/compare" ? SAMPLE : to} aria-current={path === to || (to === "/activity" && path === "/run") ? "page" : undefined}>{label}</Link>)}
+            {NAV.map(([to, label]) => <Link key={to} to={to === "/compare" && path !== "/compare" ? (pilot ? "/releases" : SAMPLE) : to} aria-current={path === to || (to === "/activity" && path === "/run") ? "page" : undefined}>{label}</Link>)}
           </nav>
         </header>
-        {session && path !== "/" && path !== "/pricing" && (
+        {session && path !== "/" && path !== "/pricing" && path !== "/login" && (
           small ? (
             // Phone: one line. The actor select and the restore control sit behind a "Sample" menu.
             <details className="demo samplemenu">
-              <summary><span>Sample</span> {session.member.display_name} ({session.member.role})</summary>
+              <summary><span>{pilot ? "Pilot" : "Sample"}</span> {session.member.display_name} ({session.member.role})</summary>
               <div>{controls}</div>
             </details>
-          ) : <div className="demo"><span className="mono">{session.workspace.kind === "demo" ? "Sample workspace, fictional data" : session.workspace.name}</span>{controls}</div>
+          ) : <div className="demo"><span className="mono">{session.workspace.kind === "demo" ? "Sample workspace, fictional data" : `Pilot workspace: ${session.workspace.name}`}</span>{controls}</div>
         )}
         {topMsg && <p className="topmsg" role="alert">{topMsg} <button className="btn" onClick={() => setTopMsg("")}>Dismiss</button></p>}
       </div>
       <main id="main" className={path === "/compare" ? "ws" : undefined}>
         <Suspense fallback={<div className="wrap"><p className="state" aria-busy="true">Loading the screen</p></div>}>
         {path === "/" ? <Landing /> : path === "/releases" ? <Gate><Releases /></Gate> : path === "/compare" ? <Gate><Workspace url={url} /></Gate>
-          : path === "/reports" ? <Gate><Reports url={url} /></Gate> : path === "/activity" ? <Gate><Activity /></Gate> : path === "/pricing" ? <Pricing />
+          : path === "/reports" ? <Gate><Reports url={url} /></Gate> : path === "/activity" ? <Gate><Activity /></Gate> : path === "/pricing" ? <Pricing /> : path === "/login" ? <Login />
           : path === "/triage" ? <Gate><Triage /></Gate> : path === "/journeys" ? <Gate><Journeys /></Gate> : path === "/run" ? <Gate><RunDetail url={url} /></Gate> : <NotFound />}
         </Suspense>
       </main>

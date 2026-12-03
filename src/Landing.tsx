@@ -24,7 +24,9 @@ export function Landing() {
   const open = async (step: number) => {
     if (busy) return;
     setBusy(true);
-    if (session || (await start())) navigate(SAMPLE.replace("step=7", `step=${step}`));
+    // A pilot workspace holds its own builds, not the sample's: it goes to its release list.
+    if (session?.workspace.kind === "pilot") navigate("/releases");
+    else if (session || (await start())) navigate(SAMPLE.replace("step=7", `step=${step}`));
     setBusy(false);
   };
   return <>

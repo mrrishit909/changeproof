@@ -13,13 +13,23 @@ Auth is a signed httpOnly `cp_session` cookie (SameSite=Lax), except where noted
 | `POST /api/demo/actor` `{ member_id }` | demo | Switch to another seeded member to try a role. |
 | `GET /api/session` | any | Workspace, member, members, `analysis_mode` (`recorded` or `live`), `recorded_label`. |
 
+## Pilot sign-in
+
+| Method and path | Notes |
+|---|---|
+| `POST /api/login` `{ workspace_id, invite_code }` | No session needed. 200 sets the session cookie (kind `pilot`, 7 days). 401 `bad_login` with one message for a wrong code, an unknown workspace and a sample workspace. 429 `rate_limited` after 5 attempts per address and workspace in 15 minutes. The code is compared as a SHA-256 digest against every member row. |
+| `POST /api/logout` | Clears the cookie. |
+| `POST /api/workspace/runner-secret` | Pilot owner only (403 `pilot_only`, `forbidden`). Returns `{ workspace_id, secret }`: the HMAC key this workspace's runner signs imports with. Audited as `runner_secret.view`. |
+
+A pilot workspace starts empty and is always in live mode. `GET /api/compare` and `GET /api/activity` carry `live: { available, reason, message, model }`; when `available` is false, `POST /api/explanations` answers 409 `live_unavailable` with the same `reason` (`no_key`, `kill_switch`, `cap_reached`, `stale_prices`, `ledger_unavailable`) and creates no job. The sample workspace is always recorded (`reason: "demo"`), whatever is bound. Product-wide budget figures are not returned to any workspace.
+
 ## Pilot interest
 
 `POST /api/pilot-interest` `{ email, organisation, plan: "team" | "agency", note?, consent: true }`. Public, no session. 201 `{ stored: true }`; 400 without consent or with a malformed email; 503 `list_full` past 5,000 rows. Rows live in the private `pilot_interest` table (a row cannot exist without consent). No route of any kind reads the table back.
 
 ## Signed import (the runner's only way in)
 
-`POST /api/imports`. No cookie. Headers: `X-ChangeProof-Signature: sha256=<hex HMAC-SHA256 of the exact body with IMPORT_SECRET>`, `X-ChangeProof-Workspace: <id>`. Body: a `changeproof.bundle/1` document (schema in `worker/bundle.ts`, type in `shared/verdict.ts`).
+`POST /api/imports`. No cookie. Headers: `X-ChangeProof-Signature: sha256=<hex HMAC-SHA256 of the exact body>`, `X-ChangeProof-Workspace: <id>`. The key is the workspace's own runner secret (it signs for that workspace only) or the operator's `IMPORT_SECRET`. Allowed target origins are the fixture app, `OWNED_PREVIEW_ORIGIN`, and the origins configured for that workspace when it was created. Body: a `changeproof.bundle/1` document (schema in `worker/bundle.ts`, type in `shared/verdict.ts`).
 
 Stored per run, immutably: commit SHA, build ID, browser and device profile, fixture version, journey ID, version and source hash, every step's action, assertion text, attempts (result, error, duration, time), console and network summaries, frame references (ID, SHA-256, size), runner-measured boxes, start and finish times, the signature.
 

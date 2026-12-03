@@ -101,15 +101,20 @@ export type Checked = { ok: true; data: Explanation }
 // prose carries a web address, a command line, markup or program code is rejected whole. Each pattern needs the shape of
 // the thing, not a word that can also be English: "on the page. The runner", "nothing in the console (no errors)" and the
 // runner's own "page.click: Timeout 2000ms exceeded" are ordinary sentences and pass.
-const TOOL = "npm|npx|pnpm|yarn|curl|wget|chmod|chown|kubectl|docker|ssh|scp|powershell|rm|git|bash|zsh|sh|node|deno|python3?|pip3?|wrangler|psql|playwright";
+// Package managers and tools whose sub-command alone makes a command ("npm run", "git push"). Others (node, bash, curl,
+// rm and the like) are also ordinary words, so they count only with a flag, a path, a file name or a quoted argument.
+// A product name such as Playwright is not a tool here: "the Playwright test failed" is a sentence.
+const SUBCOMMAND_TOOL = "npm|npx|pnpm|yarn|git|docker|kubectl|pip3?|wrangler";
+const TOOL = `${SUBCOMMAND_TOOL}|curl|wget|chmod|chown|ssh|scp|powershell|rm|bash|zsh|sh|node|deno|python3?|psql`;
 const UNSAFE: [Rule, RegExp][] = [
   // A scheme, a www host, or a bare host name under a common top-level domain. No web address is ever acceptable in model text.
   ["url", /\b(?:https?|ftp|file|javascript|data|wss?):[^\s]|\bwww\.[a-z0-9-]|\b[a-z0-9-]+\.(?:com|net|org|io|dev|app|co|test|example|local|internal)\b/i],
-  // Shell operators, a long flag, sudo, or a tool name followed by a flag, a path, a quoted argument or a sub-command.
-  ["shell", new RegExp(`\\$\\(|\\$\\{|&&|\\|\\||\\|\\s*(?:sh|bash|zsh)\\b|(?:^|\\s)--[a-z][\\w-]*|\\bsudo\\s+\\w|\\b(?:${TOOL})\\s+(?:-{1,2}[A-Za-z]|[\\w.~-]*\\/[\\w.\\/~-]*|[\\w-]+\\.(?:sh|js|ts|mjs|py|json|yml|yaml)\\b|["']|(?:run|install|ci|i|add|test|exec|push|pull|reset|checkout|clone|revert|rebase|stash|bisect|apply|get|start|build|deploy|compose)\\b)`, "i")],
+  // Shell operators, a long flag, sudo, a tool followed by a flag, a path, a script file or a quoted argument, or a
+  // package manager followed by one of its sub-commands.
+  ["shell", new RegExp(`\\$\\(|\\$\\{|&&|\\|\\||\\|\\s*(?:sh|bash|zsh)\\b|(?:^|\\s)--[a-z][\\w-]*|\\bsudo\\s+\\w|\\b(?:${TOOL})\\s+(?:-{1,2}[A-Za-z]|[\\w.~-]*\\/[\\w.\\/~-]*|[\\w-]+\\.(?:sh|js|ts|mjs|py|json|yml|yaml)\\b|["'])|\\b(?:${SUBCOMMAND_TOOL})\\s+(?:run|install|ci|i|add|test|exec|push|pull|reset|checkout|clone|revert|rebase|stash|bisect|apply|get|start|build|deploy|compose|playwright)\\b`, "i")],
   // Markup, an inline event handler, or a call written as code: a known object with a method and an opening bracket, a
-  // bare require/eval/fetch/import call with a quoted argument, an arrow function, await on a call, or a function literal.
-  ["script", /<\s*\/?\s*(?:script|iframe|img|svg|style|object|embed|link|meta)\b|\bon(?:click|load|error|mouseover|focus|submit|change|input)\s*=|\b(?:page|document|window|locator|console|process|navigator|localStorage|sessionStorage)\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*\(|\b(?:require|eval|fetch|import)\s*\(\s*["'`]|\)\s*=>|=>\s*\{|\bawait\s+[\w$.]+\(|\bfunction\s*\w*\s*\(/i],
+  // bare require/eval/fetch/import call with a quoted argument, an arrow function, await on a call, or a function literal with its body. The word 'function' before a bracket is not code.
+  ["script", /<\s*\/?\s*(?:script|iframe|img|svg|style|object|embed|link|meta)\b|\bon(?:click|load|error|mouseover|focus|submit|change|input)\s*=|\b(?:page|document|window|locator|console|process|navigator|localStorage|sessionStorage)\.[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*\(|\b(?:require|eval|fetch|import)\s*\(\s*["'`]|\)\s*=>|=>\s*\{|\bawait\s+[\w$.]+\(|\bfunction\s*[\w$]*\s*\([^)]*\)\s*\{/i],
 ];
 export function unsafeProse(text: string): Rule | null {
   for (const [name, re] of UNSAFE) if (re.test(text)) return name;

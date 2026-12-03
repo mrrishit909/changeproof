@@ -31,6 +31,30 @@ After it: open the sample journey, a report link, its export, and confirm the le
 - Data: migrations are additive (new tables and columns only), so the previous code runs against the newer schema. Do not write a down migration; restore instead. Before a risky migration take `npx wrangler d1 export changeproof --remote --output backup.sql`; D1 Time Travel (`npx wrangler d1 time-travel restore changeproof --timestamp <iso>`) restores to a point in time.
 - Imported runs are immutable, so a rollback never needs to repair results.
 
+## Pilot workspaces
+
+A pilot workspace is created by hand. It starts empty, never expires on its own, and is the only kind of workspace that can make a live (paid) explanation.
+
+1. Create it: `node scripts/create-pilot.mjs "Workspace name" "Owner name" --remote` (add `--origin https://preview.customer.example` if the customer's runner targets their own preview; the fixture app is always allowed). The script prints the workspace ID and the invite code once. Only the SHA-256 of the code is stored.
+2. Send both values to the owner. They sign in at `/login` (workspace ID plus invite code; 5 attempts per address and workspace in 15 minutes; a session lasts 7 days).
+3. On the Runs screen the owner sees the workspace ID and can show the runner secret for that workspace. It is derived from `IMPORT_SECRET` and the workspace ID, so it signs imports for that workspace only. Rotating `IMPORT_SECRET` rotates every workspace's runner secret at once; there is no per-workspace rotation yet.
+4. The runner posts signed results: `CHANGEPROOF_IMPORT_SECRET=<runner secret> npm run runner -- --build <build> --import production --workspace <workspace id>`, once for the before build and once for the after build. `production` is the import destination named in `runner/config.json`.
+5. In the app: Releases, Compare these builds, Request explanation (one metered call to the model in `CLAUDE_MODEL`), then record the decision and share a report.
+
+Live explanation is off, with the reason shown on the comparison screen, when no API key is bound, the kill switch is on, the cap is reached, the price table is stale or the ledger cannot be read. To stop all paid calls at once: `npx wrangler d1 execute changeproof --remote --command "UPDATE budget SET kill = 1"`.
+
+To delete a pilot workspace and everything in it (there is no button yet), for its workspace ID:
+
+```
+for t in audit_events reports jobs triage frame_blobs runs releases members; do
+  npx wrangler d1 execute changeproof --remote --command "DELETE FROM $t WHERE workspace_id = '<WORKSPACE_ID>'"
+done
+npx wrangler d1 execute changeproof --remote --command "DELETE FROM workspaces WHERE id = '<WORKSPACE_ID>'"
+npx wrangler d1 execute changeproof --remote --command "DELETE FROM rate_limits WHERE key LIKE '%:<WORKSPACE_ID>'"
+```
+
+Report links for that workspace stop working with it. Ledger rows keep the workspace ID as a prefix of `run_id` and carry no customer content; keep them for reconciliation.
+
 ## Data deletion and retention for a pilot customer
 
 - Demo workspaces expire after 24 hours and are swept on the next demo start.

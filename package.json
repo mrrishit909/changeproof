@@ -13,7 +13,6 @@
     "evidence:runner": "node runner/run.ts --evidence-set",
     "test": "vitest run",
     "e2e": "playwright test",
-    "e2e:clean": "wrangler d1 execute changeproof --local --command \"DELETE FROM audit_events WHERE workspace_id IN (SELECT id FROM workspaces WHERE kind = 'demo'); DELETE FROM workspaces WHERE kind = 'demo';\"",
     "typecheck": "tsc --noEmit"
   },
   "license": "UNLICENSED",

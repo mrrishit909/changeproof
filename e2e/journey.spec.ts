@@ -605,3 +605,87 @@ test("walkthrough: the sign-off decision with synthetic data, no sign-in, no API
   await page.setViewportSize({ width: 320, height: 640 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
+
+test("pilot: sign in with an invite code, set up the runner, receive signed imports, see why live explanation is off, sign off, sign out", async ({ page, browserName }) => {
+  test.setTimeout(120_000);
+  const create = (name: string) => {
+    const out = execFileSync("node", ["scripts/create-pilot.mjs", name, "Test Owner"], { encoding: "utf8", timeout: 60_000, env: { ...process.env, CHANGEPROOF_PERSIST: ".wrangler/e2e" } });
+    return { ws: /Workspace ID: (\S+)/.exec(out)![1]!, code: /Invite code:\s+(\S+)/.exec(out)![1]!, out };
+  };
+  const a = create(`Harbourline Web (${browserName} test)`);
+  expect(a.out).toContain("local database");
+  const signIn = async (ws: string, code: string) => { await page.getByLabel("Workspace ID").fill(ws); await page.getByLabel("Invite code").fill(code); await page.getByRole("button", { name: "Sign in" }).click(); };
+
+  // Wrong code: one generic message, still signed out.
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in with your invite code");
+  await signIn(a.ws, "not-the-right-code");
+  await expect(page.locator("#li-msg")).toHaveText("That workspace and invite code do not match.");
+  expect((await page.request.get("/api/session")).status()).toBe(401);
+  // Right code: the Runs screen of an empty workspace, with its ID and how to configure the runner.
+  await signIn(a.ws, a.code);
+  await expect(page).toHaveURL(/\/activity$/);
+  await expect(page.locator(".demo")).toContainText(`Pilot workspace: Harbourline Web (${browserName} test)`);
+  await expect(page.locator("#wsId")).toHaveText(a.ws);
+  await expect(page.locator("main")).toContainText(`--import local --workspace ${a.ws}`);
+  await expect(page.locator("main")).toContainText("No run has been imported yet.");
+  await expect(page.getByRole("button", { name: "Restore sample" })).toHaveCount(0);
+  expect(page.url()).not.toContain(a.code);
+  await page.getByRole("button", { name: "Show runner secret" }).click();
+  const secret = await page.getByLabel("Runner secret for this workspace").inputValue();
+  expect(secret).toMatch(/^[0-9a-f]{64}$/);
+  await page.getByRole("button", { name: "Hide" }).click();
+  await expect(page.getByLabel("Runner secret for this workspace")).toHaveCount(0);
+  await page.getByRole("link", { name: "Releases", exact: true }).click();
+  await expect(page.locator("main")).toContainText("It starts empty: results arrive only as signed imports from your runner.");
+
+  // The runner's signed results arrive: the same bytes the runner posts, signed with this workspace's secret.
+  const runs = JSON.parse(readFileSync("fixtures/evidence.json", "utf8")).runs as { body: string }[];
+  const post = (ws: string, body: string, key: string) => page.request.post("/api/imports", { data: body, headers: { "Content-Type": "application/json", "X-ChangeProof-Workspace": ws, "X-ChangeProof-Signature": `sha256=${createHmac("sha256", key).update(body).digest("hex")}` } });
+  for (const id of ["r-2291-p-01", "r-2304-p-01"]) expect((await post(a.ws, runs.find((r) => r.body.includes(`"run_id":"${id}"`))!.body, secret)).status()).toBe(201);
+  await page.reload();
+  await expect(page.locator(".rels li")).toHaveCount(2);
+  await page.getByRole("button", { name: "Compare these builds" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Guest checkout, 1 item, card payment" })).toBeVisible();
+  await expect(rail(page).locator(".fact")).toContainText("6/8 pass, 1 fail, 1 not reached");
+  // Live explanation: this local server has no key, so the control says exactly that and offers nothing recorded.
+  const ai = rail(page).locator(".ai");
+  await expect(ai.locator("#aiWhy")).toHaveText("Live explanation is off: no Claude API key is bound to this deployment.");
+  await expect(ai.getByRole("button", { name: "Request explanation" })).toHaveAttribute("aria-disabled", "true");
+  await ai.getByRole("button", { name: "Request explanation" }).click({ force: true });
+  await expect(page.locator("main")).not.toContainText("Recorded example");
+  const refused = await page.request.post("/api/explanations", { data: { idempotency_key: `pilot-e2e-${browserName}-01`, before_run: "r-2291-p-01", after_run: "r-2304-p-01" } });
+  expect([refused.status(), (await refused.json()).error.reason]).toEqual([409, "no_key"]);
+  await expect(rail(page).getByRole("button", { name: /Rerun on fixed build/ })).toHaveCount(0);   // the sample's recorded rerun is not offered
+  // The owner records the decision.
+  await rail(page).getByRole("button", { name: "Record hold on f3e08b2" }).click();
+  await expect(page.locator("#decState")).toContainText("Held by Test Owner");
+
+  // A second pilot workspace: A's secret does not sign for it, and its owner sees none of A's data.
+  const b = create(`Second Studio (${browserName} test)`);
+  expect((await post(b.ws, runs[0]!.body, secret)).status()).toBe(401);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Open this comparison" })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  expect((await page.request.get("/api/session")).status()).toBe(401);
+  await page.goto("/login");
+  await signIn(b.ws, b.code);
+  await expect(page.locator("#wsId")).toHaveText(b.ws);
+  expect(((await (await page.request.get("/api/releases")).json()).releases as unknown[]).length).toBe(0);
+  expect((await page.request.get("/api/runs/r-2304-p-01")).status()).toBe(404);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Open this comparison" })).toBeVisible();   // signing out lands on the overview
+  // The sample is untouched by any of this: still recorded, still labeled.
+  await open(page);
+  await rail(page).locator(".ai").getByRole("button", { name: "Request explanation" }).click();
+  await expect(rail(page).getByText("Recorded example, not a live analysis")).toBeVisible();
+  // Rate limit: the sixth attempt on one workspace in 15 minutes is refused.
+  await page.request.post("/api/logout");
+  await page.goto("/login");
+  const c = create(`Locked Out (${browserName} test)`);
+  for (let i = 0; i < 5; i++) expect((await page.request.post("/api/login", { data: { workspace_id: c.ws, invite_code: `wrong-code-number-${i}` } })).status()).toBe(401);
+  await signIn(c.ws, c.code);
+  await expect(page.locator("#li-msg")).toHaveText("Too many sign-in attempts. Wait 15 minutes and try again.");
+  const r = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(r.violations.map((v) => `${v.id} ${v.nodes[0]?.target}`)).toEqual([]);
+});

@@ -2,12 +2,12 @@
 // Every handler below the session gate reads c.var.s and scopes its SQL by s.ws.
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { ImportRefused, LooseBundleSchema, MAX_IMPORT_BODY, base64Bytes, hmacHex, importBundle } from "./bundle";
 import { buildEvidence, checkExplanation } from "./explain";
-import { PaidCallRefused, ProviderCallFailed } from "./meter";
-import { DEMO_FIXED_BUILD, FIXTURE_ORIGIN, RECORDED_LABEL, allowedOrigins, askModel, comparePairs, compareView, explanationsForRun, getJob, getReleaseRow, journeysView, listReleases, loadRuns, runJob, seedDemo, triageList, triageRows, wipeWorkspace, type ExplainResult, type Job, type Sql } from "./domain";
+import { PaidCallRefused, ProviderCallFailed, pricesStale } from "./meter";
+import { DEFAULT_MODEL, DEMO_FIXED_BUILD, FIXTURE_ORIGIN, RECORDED_LABEL, allowedOrigins, askModel, comparePairs, compareView, explanationsForRun, getJob, getReleaseRow, journeysView, listReleases, loadRuns, runJob, seedDemo, triageList, triageRows, wipeWorkspace, type ExplainResult, type Job, type Sql } from "./domain";
 import { d1, newId, readSession, sha256Hex, signSession, type Session } from "./lib";
 import { buildReport, reportHtml, zip, type Report } from "./report";
 import { notComparable, runVerdict, stepStatus, tally } from "../shared/verdict.ts";
@@ -19,16 +19,17 @@ type C = Context<App>;
 
 const COOKIE = "cp_session";
 const DEMO_TTL_MS = 24 * 3600 * 1000;
+const PILOT_TTL_MS = 7 * 24 * 3600 * 1000;
 const MAX_DEMO_WORKSPACES = 400;   // refuse new demos beyond this until old ones expire
 const MAX_BODY = 16 * 1024;
-const APP_ROUTES = /^\/(|releases|compare|reports|activity|pricing|journeys|triage|run)$/;
+const APP_ROUTES = /^\/(|releases|compare|reports|activity|pricing|journeys|triage|run|login)$/;
 const INDEXABLE = /^\/(|pricing)$/;   // marketing routes; everything else is a workspace screen
 const HEADERS = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "X-Frame-Options": "DENY" };
 // The same policy public/_headers gives static files. The shell is rebuilt here, so it has to be set here too.
 const APP_CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 const REPORT_CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
-const fail = (c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 500 | 503, code: string, message: string, extra: object = {}) =>
+const fail = (c: C, status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 500 | 503, code: string, message: string, extra: object = {}) =>
   c.json({ error: { code, message, ...extra } }, status);
 const now = () => new Date().toISOString();
 const canEdit = (s: Who) => s.role === "owner" || s.role === "reviewer";
@@ -51,7 +52,7 @@ async function startSession(c: C, s: Session) {
   setCookie(c, COOKIE, await signSession(c.env.SESSION_SECRET!, s), {
     httpOnly: true, sameSite: "Lax", path: "/", maxAge: Math.floor((s.exp - Date.now()) / 1000), secure: new URL(c.req.url).protocol === "https:" });
 }
-const PUBLIC = (path: string) => path === "/api/demo/start" || path === "/api/imports" || path === "/api/pilot-interest" || path.startsWith("/api/admin/");
+const PUBLIC = (path: string) => ["/api/demo/start", "/api/imports", "/api/pilot-interest", "/api/login", "/api/logout"].includes(path) || path.startsWith("/api/admin/");
 const MAX_EVAL_BODY = 64 * 1024;   // the largest dev case is a 22.6 KB request
 
 const app = new Hono<App>();
@@ -95,6 +96,38 @@ app.post("/api/demo/start", async (c) => {
   return c.json({ workspace_id: ws, member: m, counts, expires_at: new Date(exp).toISOString() }, 201);
 });
 
+/* ---------- pilot sign-in (same mechanism as bidpilot) ---------- */
+
+// Fixed-window counter in D1. Returns false once the key has been used more than max times in the window.
+async function allow(db: Sql, key: string, max: number, windowSec: number): Promise<boolean> {
+  const t = Math.floor(Date.now() / 1000);
+  await db.run(`INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, 1) ON CONFLICT(key) DO UPDATE SET
+    count = CASE WHEN window_start + ?3 <= ?2 THEN 1 ELSE count + 1 END, window_start = CASE WHEN window_start + ?3 <= ?2 THEN ?2 ELSE window_start END`, key, t, windowSec);
+  return ((await db.first<{ count: number }>("SELECT count FROM rate_limits WHERE key = ?", key))?.count ?? 0) <= max;
+}
+const ip = (c: C) => c.req.header("CF-Connecting-IP") ?? "local";
+const sameText = (a: string, b: string) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ (b.charCodeAt(i) || 0); return d === 0; };
+
+// Invite codes are stored as SHA-256 hashes. Unknown workspace, a sample workspace and a wrong code get the same answer.
+app.post("/api/login", async (c) => {
+  const b = await body(c, z.object({ workspace_id: z.string().trim().min(1).max(64), invite_code: z.string().trim().min(8).max(128) }));
+  if (!b.ok) return b.res;
+  const db = d1(c.env.DB);
+  if (!(await allow(db, `login:${ip(c)}:${b.data.workspace_id}`, 5, 900))) return fail(c, 429, "rate_limited", "Too many sign-in attempts. Wait 15 minutes and try again.");
+  const members = await db.all<{ id: string; display_name: string; role: Session["role"]; invite_hash: string }>(
+    "SELECT m.id, m.display_name, m.role, m.invite_hash FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND w.kind = 'pilot' AND m.invite_hash IS NOT NULL", b.data.workspace_id);
+  const given = await sha256Hex(b.data.invite_code);
+  let m: (typeof members)[number] | undefined;
+  for (const x of members) if (sameText(x.invite_hash, given)) m = x;   // every row is compared: no early exit
+  if (!m) return fail(c, 401, "bad_login", "That workspace and invite code do not match.");
+  const s: Session = { ws: b.data.workspace_id, member: m.id, role: m.role, kind: "pilot", exp: Date.now() + PILOT_TTL_MS };
+  await startSession(c, s);
+  await auditRow(db, s.ws, m.id, "auth.login", m.id);
+  return c.json({ workspace_id: s.ws, member: { id: m.id, display_name: m.display_name, role: m.role } });
+});
+
+app.post("/api/logout", (c) => { deleteCookie(c, COOKIE, { path: "/" }); return c.json({ ok: true }); });
+
 /* ---------- pilot interest: one public write, stored privately. Nothing serves this table back. ---------- */
 
 const MAX_PILOT_ROWS = 5000;   // ponytail: a flat cap instead of rate limiting; add per-address limits if the form is abused
@@ -110,18 +143,33 @@ app.post("/api/pilot-interest", async (c) => {
 
 /* ---------- signed import: the runner's only way in. Authenticated by HMAC, not by a session. ---------- */
 
+// A workspace's own runner secret: derived from the server secret and the workspace ID, so it opens that workspace and no other.
+// ponytail: one secret per workspace with no rotation of its own; rotating IMPORT_SECRET rotates them all. Add a per-workspace version if a pilot needs to rotate alone.
+const runnerSecret = (c: C, ws: string) => hmacHex(c.env.IMPORT_SECRET!, `runner:${ws}`);
+const workspaceOrigins = async (c: C, db: Sql, ws: string) => {
+  const w = await db.first<{ allowed_origins: string | null }>("SELECT allowed_origins FROM workspaces WHERE id = ?", ws);
+  let extra: string[] = [];
+  try { const v: unknown = JSON.parse(w?.allowed_origins ?? "[]"); if (Array.isArray(v)) extra = v.filter((x): x is string => typeof x === "string"); } catch { /* not JSON: no extra origin */ }
+  return [...new Set([...allowedOrigins(c.env), ...extra])];
+};
+
 app.post("/api/imports", async (c) => {
   if (!c.env.IMPORT_SECRET) return fail(c, 503, "imports_disabled", "IMPORT_SECRET is not set on the server, so no import can be verified.");
   const db = d1(c.env.DB), raw = await c.req.text(), sig = c.req.header("X-ChangeProof-Signature");
   const ws = c.req.header("X-ChangeProof-Workspace") ?? "";
+  const named = /^[A-Za-z0-9_]{4,64}$/.test(ws);
+  // Two secrets can sign for a workspace: its own runner secret, and the operator's server secret.
+  const keys = [c.env.IMPORT_SECRET, ...(named ? [await runnerSecret(c, ws)] : [])];
   // The signature is checked before anything else is revealed, the workspace included.
-  if (!sig || `sha256=${await hmacHex(c.env.IMPORT_SECRET, raw)}` !== sig) {
+  let signed = false;
+  for (const k of keys) if (sameText(`sha256=${await hmacHex(k, raw)}`, sig ?? "")) signed = true;
+  if (!sig || !signed) {
     return sig ? fail(c, 401, "bad_signature", "The signature does not match this bundle. It was altered after signing or signed with a different secret.")
       : fail(c, 401, "unsigned", "The import has no signature. Results are accepted only from a runner that signs them.");
   }
-  if (!/^[A-Za-z0-9_]{4,64}$/.test(ws) || !(await db.first("SELECT 1 AS x FROM workspaces WHERE id = ?", ws))) return fail(c, 404, "not_found", "No such workspace.");
+  if (!named || !(await db.first("SELECT 1 AS x FROM workspaces WHERE id = ?", ws))) return fail(c, 404, "not_found", "No such workspace.");
   try {
-    const r = await importBundle(db, ws, raw, sig, [c.env.IMPORT_SECRET], allowedOrigins(c.env));
+    const r = await importBundle(db, ws, raw, sig, keys, await workspaceOrigins(c, db, ws));
     if (!r.duplicate) await auditRow(db, ws, "runner", "run.import", r.run_id, { build: r.build_id, profile: r.profile_id, frames_stored: r.frames_stored });
     return c.json(r, r.duplicate ? 200 : 201);
   } catch (e) {
@@ -200,7 +248,28 @@ app.use("/api/*", async (c, next) => {
   await next();
 });
 
-const mode = (c: C) => (c.var.s.kind === "pilot" && c.env.ANTHROPIC_API_KEY ? "live" : "recorded");
+// A live explanation exists only for a pilot workspace. The public sample is always recorded, whatever is bound.
+const LIVE_OFF: Record<string, string> = {
+  demo: "The sample workspace never makes a paid call. It replays a recorded example.",
+  no_key: "Live explanation is off: no Claude API key is bound to this deployment.",
+  kill_switch: "Live explanation is off: the operator has switched paid calls off.",
+  cap_reached: "Live explanation is off: the product's spending cap has been reached.",
+  stale_prices: "Live explanation is off: the pinned price table is too old and must be rechecked before any paid call.",
+  ledger_unavailable: "Live explanation is off: the spend ledger could not be read.",
+};
+async function liveState(c: C): Promise<{ available: boolean; reason: string | null; message: string | null; model: string | null }> {
+  const off = (reason: string) => ({ available: false, reason, message: LIVE_OFF[reason]!, model: null });
+  if (c.var.s.kind !== "pilot") return off("demo");
+  if (!c.env.ANTHROPIC_API_KEY) return off("no_key");
+  if (pricesStale()) return off("stale_prices");
+  const b = await c.var.s.db.first<{ cap_nano: number; settled_nano: number; reserved_nano: number; kill: number }>("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1").catch(() => null);
+  if (!b) return off("ledger_unavailable");
+  if (b.kill) return off("kill_switch");
+  if (b.settled_nano + b.reserved_nano >= b.cap_nano) return off("cap_reached");
+  return { available: true, reason: null, message: null, model: c.env.CLAUDE_MODEL ?? DEFAULT_MODEL };
+}
+// A pilot workspace is always in live mode: when live is unavailable it gets the reason, never a recorded stand-in.
+const mode = (c: C) => (c.var.s.kind === "pilot" ? "live" : "recorded");
 const denied = (c: C) => fail(c, 403, "forbidden", `${c.var.s.name} has the ${c.var.s.role} role, which can read but not change this workspace.`);
 const conflict = (c: C, current: number | null) => fail(c, 409, "version_conflict", "Someone else changed this first. Reload and try again.", { current_version: current });
 
@@ -241,7 +310,7 @@ app.get("/api/compare", async (c) => {
   const q = z.object({ before: Build, after: Build }).safeParse(c.req.query());
   if (!q.success) return fail(c, 400, "bad_request", "before and after must be build numbers.");
   const v = await compareView(c.var.s.db, c.var.s, q.data.before, q.data.after);
-  return v ? c.json({ ...v, analysis_mode: mode(c) }) : fail(c, 404, "not_found", "One of these builds has no imported run in this workspace, or both are the same build.");
+  return v ? c.json({ ...v, analysis_mode: mode(c), live: await liveState(c) }) : fail(c, 404, "not_found", "One of these builds has no imported run in this workspace, or both are the same build.");
 });
 
 // Pixels of a frame that arrived inside a signed import. Frames of the committed evidence set are static assets.
@@ -263,13 +332,24 @@ app.get("/api/activity", async (c) => {
   const jobs = await s.db.all("SELECT id, kind, status, mode, error, created_at, updated_at FROM jobs WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 50", s.ws);
   // Ledger rows carry the workspace as a run ID prefix; recorded runs never reach the ledger.
   const calls = await s.db.first("SELECT COUNT(*) AS runs, COALESCE(SUM(settled_nano), 0) AS settled_nano, COALESCE(SUM(input_tokens), 0) AS input_tokens, COALESCE(SUM(output_tokens), 0) AS output_tokens FROM ledger WHERE run_id LIKE ? || ':%'", s.ws);
-  const budget = s.role === "owner" ? await s.db.first("SELECT cap_nano, settled_nano, reserved_nano, kill FROM budget WHERE id = 1") : null;
+  // Product-wide budget figures are operator only: GET /api/admin/ledger. A workspace sees its own calls.
   return c.json({
     journey: last ? { ...last.journey, steps: last.steps.map((x) => ({ n: x.n, name: x.name, action: x.action.text, assertion: x.assertion.text })) } : null,
-    allowed_targets: allowedOrigins(c.env).map((o) => ({ origin: o, kind: o === FIXTURE_ORIGIN ? "owned fixture app" : "owned preview" })),
+    allowed_targets: (await workspaceOrigins(c, s.db, s.ws)).map((o) => ({ origin: o, kind: o === FIXTURE_ORIGIN ? "owned fixture app" : "owned preview" })),
+    runner: { workspace_id: s.ws, secret_available: s.kind === "pilot" && s.role === "owner" && !!c.env.IMPORT_SECRET, import_url: `${new URL(c.req.url).origin}/api/imports` },
     runs: runs.map((r) => ({ run_id: r.run_id, build_id: r.build.id, commit_sha: r.build.commit_sha, profile_id: r.profile.id, browser: `${r.profile.browser} ${r.profile.browser_version}`, fixture_version: r.fixture_version,
       started_at: r.started_at, imported_at: r.imported_at, tally: tally(r).text, verdict: runVerdict(r), attempts: r.steps.reduce((n, x) => n + x.attempts.length, 0), bundle_sha256: r.bundle_sha256 })),
-    audit: audit_events, jobs, calls, budget, budget_visible: s.role === "owner", analysis_mode: mode(c), key_configured: !!c.env.ANTHROPIC_API_KEY, imports_enabled: !!c.env.IMPORT_SECRET });
+    audit: audit_events, jobs, calls, analysis_mode: mode(c), live: await liveState(c), imports_enabled: !!c.env.IMPORT_SECRET });
+});
+
+// The workspace's runner secret, shown to its owner on request. Pilot only: the sample is fed by the demo seed and the operator's secret.
+app.post("/api/workspace/runner-secret", async (c) => {
+  const s = c.var.s;
+  if (s.kind !== "pilot") return fail(c, 403, "pilot_only", "A runner secret exists for a pilot workspace, not for the public sample.");
+  if (s.role !== "owner") return fail(c, 403, "forbidden", `Only the workspace owner can see the runner secret. ${s.name} has the ${s.role} role.`);
+  if (!c.env.IMPORT_SECRET) return fail(c, 503, "imports_disabled", "Imports are not configured on this deployment.");
+  await audit(s, "runner_secret.view", s.ws);
+  return c.json({ workspace_id: s.ws, secret: await runnerSecret(c, s.ws) });
 });
 
 app.get("/api/journeys", async (c) => c.json(await journeysView(c.var.s.db, c.var.s.ws, c.env)));
@@ -370,6 +450,11 @@ app.post("/api/explanations", async (c) => {
   if (!b.ok) return b.res;
   const n = await s.db.first<{ n: number }>("SELECT COUNT(*) AS n FROM runs WHERE workspace_id = ? AND run_id IN (?, ?)", s.ws, b.data.before_run, b.data.after_run);
   if (n?.n !== 2) return fail(c, 404, "not_found", "One of these runs is not in this workspace.");
+  if (s.kind === "pilot") {
+    // Nothing fake is offered: when a live call cannot be made, no job is created and the reason is the answer.
+    const live = await liveState(c);
+    if (!live.available) return fail(c, 409, "live_unavailable", live.message!, { reason: live.reason });
+  }
   return startJob(c, b.data.idempotency_key, "explain", { before_run: b.data.before_run, after_run: b.data.after_run }, mode(c));
 });
 
