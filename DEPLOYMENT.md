@@ -10,7 +10,7 @@ Target: Cloudflare Workers (free plan), one Worker with static assets and one D1
 | `IMPORT_SECRET` | Worker secret, and `CHANGEPROOF_IMPORT_SECRET` in the runner's environment | HMAC key for signed imports |
 | `OWNED_PREVIEW_ORIGIN` | Worker variable, optional | The one extra origin imported runs may have targeted |
 | `ANTHROPIC_API_KEY` | Worker secret, only when live mode is deliberately enabled | Live explanations for pilot workspaces |
-| `CLAUDE_MODEL` | Worker variable, optional | Defaults to `claude-haiku-5-5` |
+| `CLAUDE_MODEL` | Worker variable, optional | Set to `claude-sonnet-5-5` in `wrangler.jsonc`; the code default is `claude-haiku-5-5` |
 
 Never put a value in `wrangler.jsonc`, a workflow file or the shell history. Locally they live in the git-ignored `.dev.vars`.
 
