@@ -1,6 +1,6 @@
-# ChangeProof: working notes for Claude Code
+# ChangeProof: developer notes
 
-Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 3) and `PLAN.md`. Design: `design/changeproof/brief.md`, `prototype.html`, `design/REVIEW.md` items 2, 7 and 8. API contract: `docs/API.md`.
+API contract: `docs/API.md`.
 
 ## Domain invariants (tests enforce these; do not weaken them)
 
@@ -37,9 +37,8 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 3) 
 ## Budget boundary
 
 - Hard cap for this product: 35 USD, in `migrations/0001_ledger.sql`. Smoke stage 2 USD. Nothing has been spent; no live call has ever been made.
-- Never export an API key into the shell or the Claude Code process. The key lives only in the Worker environment (`.dev.vars` locally, `wrangler secret` when deployed).
+- Never export an API key into the shell. The key lives only in the Worker environment (`.dev.vars` locally, `wrangler secret` when deployed).
 - The public demo never makes a paid call, with or without a key. Tests and CI are fixtures only.
-- Do not deploy, push or create a remote without the owner asking.
 
 ## Release checklist
 
@@ -48,4 +47,3 @@ Commission and plan: `~/Projects/five-builds-studio/FIVE-BUILDS.md` (section 3) 
 3. Replace the placeholder `database_id` in `wrangler.jsonc`; apply migrations to a disposable D1 first.
 4. Set `SESSION_SECRET` and `IMPORT_SECRET` as secrets (the API key only when live mode is being enabled).
 5. After deploy: check `/`, a refresh on `/compare`, the demo journey, a report link, its export, a 404, and that no paid call happened.
-6. Record the commit, migration state, URL and spend in `five-builds-studio/STATE.json`.

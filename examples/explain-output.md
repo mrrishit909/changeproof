@@ -1,6 +1,6 @@
 # Reference answer for examples/explain-input.json
 
-Written by hand to the skill format. Not model output.
+Written by hand to the explanation format. Not model output.
 
 - **Outcome:** explained
 - **Observed failure:** On build 2304 at 390 by 844 the runner could not deliver the click on the Pay button at step 07. All three attempts timed out and no order request was recorded. The same step passed on the first attempt on build 2291. Step 08 was not reached on build 2304. (2304-P-07.asr, 2291-P-07.asr, 2304-P-08.asr)

@@ -10,7 +10,7 @@ Everything in this repository is synthetic or produced by code in this repositor
 | Recorded explanations (2) | `fixtures/recorded-explanations.json` | Written by hand to the output schema. Not model output | Same | 3 KB |
 | Review record for the journey | `runner/journeys/reviews.json` | Written for this repository | Same | under 1 KB |
 | Example report export | `examples/changeproof-report-2305/` and `.zip` | Produced by `scripts/make-example.mjs` from a local server | Same | 62 KB zipped |
-| Example skill input and reference answer | `examples/explain-input.json`, `examples/explain-output.md` | `scripts/make-explain-input.mjs` over the evidence set; the answer is hand-written | Same | 10 KB, 2 KB |
+| Example explanation input and reference answer | `examples/explain-input.json`, `examples/explain-output.md` | `scripts/make-explain-input.mjs` over the evidence set; the answer is hand-written | Same | 10 KB, 2 KB |
 | Walkthrough | `public/walkthrough.*`, `walkthrough/standalone.html` | Written for this repository; frames are SVG drawings made in code | Same | 13 KB standalone |
 | Favicon | `public/favicon.svg` | Drawn for this repository | Same | under 1 KB |
 | Screenshots of the app | `evidence/*.png` | Taken by `e2e/evidence.spec.ts` | Same | about 12 MB |

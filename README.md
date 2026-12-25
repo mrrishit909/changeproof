@@ -46,12 +46,10 @@ The runner starts the fixture app on 127.0.0.1:8799 if it is not already running
 
 Everything here runs in fixture mode. The explanation text in `fixtures/recorded-explanations.json` was written by hand to the output schema; no model produced it and no API call has been made. Live mode needs a pilot workspace (`node scripts/create-pilot.mjs`, sign in at `/login`) and `ANTHROPIC_API_KEY` in the Worker environment; it then calls `meteredClaude` (the only place the SDK is used) under a 35 USD hard cap. See the pilot section of `DEPLOYMENT.md`.
 
-## Walkthrough, skill and plugin
+## Walkthrough and examples
 
-- `/walkthrough` is a self-guided page showing the sign-off decision with synthetic data: no sign-in, no API call. `walkthrough/standalone.html` is the same page as one file with no network requests, and `walkthrough/ARTIFACT_PROMPT.md` is a prompt to recreate it as a Claude.ai Artifact.
-- `.claude/skills/explain-release-failure/SKILL.md` is a Claude Code project skill for the product's review task. Inside this repository: `/explain-release-failure examples/explain-input.json`. It reads files only and needs no API key.
-- The repository also installs as a Claude Code plugin (`.claude-plugin/plugin.json`). From a clone: `claude --plugin-dir /path/to/changeproof`, then `/changeproof:explain-release-failure <file>`. Installation has not been verified in an isolated profile.
-- `examples/` holds the demo's export (`changeproof-report-2305/`, also zipped) and the skill's example input and reference answer.
+- `/walkthrough` is a self-guided page showing the sign-off decision with synthetic data: no sign-in, no API call. `walkthrough/standalone.html` is the same page as one file with no network requests, and
+- `examples/` holds the demo's export (`changeproof-report-2305/`, also zipped) and an example explanation input with a hand-written reference answer.
 
 More: `ARCHITECTURE.md`, `DATA_SOURCES.md`, `TESTING.md`, `LIMITATIONS.md`, `DEPLOYMENT.md`, `VISUAL_DESIGN.md`, `MOTION_SYSTEM.md`, `CASE_STUDY.md`, `docs/API.md`.
 
