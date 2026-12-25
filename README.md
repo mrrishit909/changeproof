@@ -2,6 +2,8 @@
 
 The same user journey, before and after a release, lined up step by step. A runner you own decides pass or fail; an AI explanation sits beside that result, cites the evidence it used, and can change nothing; a named person signs off.
 
+Try the walkthrough in your browser (synthetic data, no sign-in, nothing is sent): https://mrrishit909.github.io/changeproof/
+
 This repository is a thin working journey on synthetic data. Fernhill Supply is a fictional shop that exists only as a test fixture in `fixture-app/`.
 
 ## Quick start
